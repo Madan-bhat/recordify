@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/recordify-core", "crates/recordify-macos", "src-tauri"]
+members = [
+  "crates/recordify-core",
+  "crates/recordify-mp4",
+  "crates/recordify-macos",
+  "crates/recordify-windows",
+  "crates/recordify-linux",
+  "crates/recordify-platform",
+  "src-tauri",
+]
 
 [workspace.package]
 version = "0.2.0"

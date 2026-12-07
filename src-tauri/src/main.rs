@@ -9,7 +9,10 @@ mod tray;
 
 use std::sync::Arc;
 
-use tauri::{ActivationPolicy, AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+
+#[cfg(target_os = "macos")]
+use tauri::ActivationPolicy;
 
 use crate::clips::DurationCache;
 use crate::controller::Controller;
@@ -28,8 +31,9 @@ pub fn hotkey_label(hotkey: &str) -> String {
         .collect()
 }
 
-/// Shows the window with a Dock icon; the app is menu-bar only while the window is hidden.
+/// Shows the window (and the Dock icon on macOS).
 pub fn show_main_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -42,6 +46,7 @@ pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
+    #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(ActivationPolicy::Accessory);
 }
 
@@ -65,6 +70,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            commands::get_platform,
             commands::get_status,
             commands::get_config,
             commands::set_config,
@@ -100,6 +106,7 @@ fn main() {
 
             let config = controller.config();
             if config.onboarding_complete {
+                #[cfg(target_os = "macos")]
                 let _ = handle.set_activation_policy(ActivationPolicy::Accessory);
                 if config.start_capture_at_launch {
                     let c = controller.clone();

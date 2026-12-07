@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use recordify_macos::permissions::{self, PermissionState};
-use recordify_macos::{list_sources as list_capture_sources, media, trim, SourceList, TrimMode};
+use recordify_platform::permissions::{self, PermissionState};
+use recordify_platform::{list_sources as list_capture_sources, media, trim, SourceList, TrimMode};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -13,6 +13,26 @@ type Ctl<'a> = State<'a, Arc<Controller>>;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_platform() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "linux"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        "unknown"
+    }
 }
 
 #[tauri::command]
@@ -136,12 +156,35 @@ pub async fn request_microphone_permission() -> Result<bool, String> {
 
 #[tauri::command]
 pub fn open_privacy_settings(pane: String) -> Result<(), String> {
-    let anchor = match pane.as_str() {
-        "microphone" => "Privacy_Microphone",
-        _ => "Privacy_ScreenCapture",
-    };
-    let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
-    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    #[cfg(target_os = "macos")]
+    {
+        let anchor = match pane.as_str() {
+            "microphone" => "Privacy_Microphone",
+            _ => "Privacy_ScreenCapture",
+        };
+        let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
+        return tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let url = match pane.as_str() {
+            "microphone" => "ms-settings:privacy-microphone",
+            _ => "ms-settings:privacy-webcam",
+        };
+        return tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = pane;
+        // Portal prompts appear on Start; open GNOME settings when available.
+        let _ = tauri_plugin_opener::open_url("settings://privacy", None::<&str>);
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = pane;
+        Ok(())
+    }
 }
 
 #[tauri::command]

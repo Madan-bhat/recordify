@@ -1,0 +1,59 @@
+use std::sync::Mutex;
+
+use recordify_core::{
+    codes, BufferStats, CaptureError, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan, EncodedFrame,
+    EventHandler, ReplayBuffer, SourceList,
+};
+
+pub type VideoSample = EncodedFrame;
+
+pub struct CaptureEngine {
+    buffer: ReplayBuffer<EncodedFrame>,
+    handler: Mutex<Option<EventHandler>>,
+    running: Mutex<bool>,
+}
+
+impl CaptureEngine {
+    pub fn new() -> Self {
+        Self {
+            buffer: ReplayBuffer::new(30.0, 60),
+            handler: Mutex::new(None),
+            running: Mutex::new(false),
+        }
+    }
+
+    pub fn set_event_handler(&self, handler: EventHandler) {
+        *self.handler.lock().unwrap() = Some(handler);
+    }
+
+    pub fn is_running(&self) -> bool {
+        *self.running.lock().unwrap()
+    }
+
+    pub fn stats(&self) -> BufferStats {
+        self.buffer.stats()
+    }
+
+    pub fn start(&self, _source: Option<&CaptureSource>, _settings: &CaptureSettings) -> Result<CaptureInfo, CaptureError> {
+        Err(CaptureError::with_code(codes::UNSUPPORTED, "The Linux capture backend only runs on Linux."))
+    }
+
+    pub fn stop(&self) {
+        *self.running.lock().unwrap() = false;
+    }
+
+    pub fn snapshot(&self) -> Option<ClipPlan<EncodedFrame>> {
+        None
+    }
+}
+
+pub fn list_sources() -> Result<SourceList, CaptureError> {
+    Ok(SourceList::default())
+}
+
+pub fn host_time_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}

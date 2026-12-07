@@ -35,17 +35,34 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
     "category": "Video",
-    "shortDescription": "Instant replay clips for macOS",
+    "shortDescription": "Instant replay clips for your desktop",
     "copyright": "MIT License",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "macOS": {
       "minimumSystemVersion": "15.0",
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist",
       "dmg": {
         "windowSize": { "width": 560, "height": 360 }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
       }
     }
   }

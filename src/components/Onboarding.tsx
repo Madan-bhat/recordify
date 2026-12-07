@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
-import { api, AppConfig, errorText } from "../api";
+import { api, AppConfig, Platform, errorText } from "../api";
 import { Keycaps, HotkeyRecorder, Icon, Segmented, Toggle } from "./ui";
 import { chooseFolder, usePermissions } from "./SettingsView";
 
@@ -34,9 +34,14 @@ export function Onboarding({
 }) {
   const [step, setStep] = useState(() => Math.min(Number(localStorage.getItem(STEP_KEY) ?? 0) || 0, STEPS.length - 1));
   const [requested, setRequested] = useState(false);
+  const [platform, setPlatform] = useState<Platform>("macos");
   const permissions = usePermissions();
   const screenGranted = permissions?.screenRecording === "granted";
+  const needsMacRelaunch = platform === "macos";
 
+  useEffect(() => {
+    api.getPlatform().then(setPlatform).catch(() => setPlatform("macos"));
+  }, []);
   useEffect(() => localStorage.setItem(STEP_KEY, String(step)), [step]);
   const next = () => setStep((s) => Math.min(s + 1, STEPS.length - 1));
   const back = () => setStep((s) => Math.max(s - 1, 0));
@@ -67,16 +72,19 @@ export function Onboarding({
         <div className="step welcome">
           <img src="/logo.svg" alt="" width={96} height={96} />
           <h1>Welcome to Recordify</h1>
-          <p className="lead">Instant replays for your Mac. Recordify quietly keeps the last few seconds of your screen, and one shortcut saves them as a clip.</p>
+          <p className="lead">
+            Instant replays for your desktop. Recordify quietly keeps the last few seconds of your screen, and one shortcut saves them as a
+            clip.
+          </p>
           <ul className="features">
             <li>
-              <Icon name="record" size={16} /> Lives in the menu bar and buffers in the background
+              <Icon name="record" size={16} /> Lives in the tray and buffers in the background
             </li>
             <li>
-              <Icon name="check" size={16} /> Hardware encoding keeps CPU and memory use low
+              <Icon name="check" size={16} /> Efficient encoding keeps CPU and memory use low
             </li>
             <li>
-              <Icon name="shield" size={16} /> Everything stays on your Mac. No accounts, no cloud
+              <Icon name="shield" size={16} /> Everything stays on your computer. No accounts, no cloud
             </li>
           </ul>
           <div className="step-actions">
@@ -91,11 +99,11 @@ export function Onboarding({
       content = (
         <Step
           icon="shield"
-          title="Allow Screen Recording"
+          title={platform === "linux" ? "Screen capture access" : "Allow Screen Recording"}
           actions={
             <>
               {backButton}
-              {screenGranted ? (
+              {screenGranted || platform !== "macos" ? (
                 <button className="primary" onClick={next}>
                   Continue
                 </button>
@@ -104,7 +112,7 @@ export function Onboarding({
                   <button className="ghost" onClick={next}>
                     Skip for Now
                   </button>
-                  {requested ? (
+                  {requested && needsMacRelaunch ? (
                     <button className="primary" onClick={() => api.relaunch()}>
                       Relaunch Recordify
                     </button>
@@ -125,15 +133,32 @@ export function Onboarding({
             </>
           }
         >
-          <p>macOS needs your permission before Recordify can see the screen. Footage is kept in memory and only written to disk when you save a clip.</p>
-          {screenGranted ? (
+          {platform === "macos" && (
+            <p>
+              macOS needs your permission before Recordify can see the screen. Footage is kept in memory and only written to disk when you
+              save a clip.
+            </p>
+          )}
+          {platform === "windows" && (
+            <p>
+              Windows lets Recordify capture your display with Desktop Duplication. Microphone access is requested separately when you turn
+              it on. Footage stays in memory until you save a clip.
+            </p>
+          )}
+          {platform === "linux" && (
+            <p>
+              On Linux, the system screen picker appears the first time you start buffering. Choose a display or window there. PipeWire
+              provides the frames; nothing leaves your machine.
+            </p>
+          )}
+          {platform === "macos" && screenGranted ? (
             <div className="callout ok">
               <Icon name="check" size={16} /> Screen Recording is allowed.
             </div>
-          ) : requested ? (
+          ) : platform === "macos" && requested ? (
             <div className="callout">
-              Turn on <b>Recordify</b> under <b>Privacy &amp; Security › Screen &amp; System Audio Recording</b>, then relaunch. macOS only applies the change
-              after a restart.
+              Turn on <b>Recordify</b> under <b>Privacy &amp; Security › Screen &amp; System Audio Recording</b>, then relaunch. macOS only
+              applies the change after a restart.
               <button className="link" onClick={() => api.openPrivacySettings("screen")}>
                 Open System Settings
               </button>
@@ -265,16 +290,17 @@ export function Onboarding({
               <button className="ghost" onClick={() => finish(false)}>
                 Not Now
               </button>
-              <button className="primary" onClick={() => finish(true)} disabled={!screenGranted}>
+              <button className="primary" onClick={() => finish(true)} disabled={platform === "macos" && !screenGranted}>
                 Start Buffering
               </button>
             </>
           }
         >
           <p>
-            Recordify runs from the menu bar. Press <Keycaps hotkey={config.hotkey} /> to save the last {c.bufferSeconds} seconds. You can close this window anytime.
+            Recordify runs from the tray. Press <Keycaps hotkey={config.hotkey} /> to save the last {c.bufferSeconds} seconds. You can close
+            this window anytime.
           </p>
-          {!screenGranted && (
+          {platform === "macos" && !screenGranted && (
             <div className="callout">
               Screen Recording isn't allowed yet.{" "}
               <button className="link" onClick={() => setStep(1)}>

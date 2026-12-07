@@ -1,54 +1,12 @@
+# Kept as a thin alias so existing badge / bookmark links keep working.
+# The real matrix lives in build.yml.
 name: Build DMG
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  build:
-    runs-on: macos-15
+  redirect:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Typecheck frontend
-        run: npm run typecheck
-
-      # The pipeline test drives the real hardware encoder and AVFoundation writer.
-      - name: Test
-        run: cargo test --workspace --locked
-
-      - name: Build app and DMG
-        run: |
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
-          npx tauri build --bundles app,dmg --config "{\"version\":\"$VERSION\"}"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Recordify-dmg
-          path: target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/release/bundle/dmg/*.dmg --title "Recordify $GITHUB_REF_NAME" --generate-notes
+      - run: echo "Use the Build workflow (.github/workflows/build.yml) for macOS, Windows, and Linux installers."

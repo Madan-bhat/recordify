@@ -9,7 +9,9 @@ use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode, CGMainDisplay
 use objc2_core_media::CMTime;
 use objc2_foundation::{NSDictionary, NSFileManager, NSString, NSURL};
 
-use crate::error::CaptureError;
+use recordify_core::CaptureError;
+
+use crate::error;
 
 fn file_url(path: &Path) -> objc2::rc::Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
@@ -49,7 +51,7 @@ pub fn write_thumbnail(video: &Path, output: &Path, max_width: f64) -> Result<()
 pub fn move_to_trash(path: &Path) -> Result<(), CaptureError> {
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&file_url(path), None)
-        .map_err(|e| CaptureError::from_ns(&e))
+        .map_err(|e| error::from_ns(&e))
 }
 
 /// Pixel size of the main display's current mode.

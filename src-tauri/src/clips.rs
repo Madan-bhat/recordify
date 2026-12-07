@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use recordify_core::VIDEO_EXTENSIONS;
-use recordify_macos::media;
+use recordify_platform::media;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]

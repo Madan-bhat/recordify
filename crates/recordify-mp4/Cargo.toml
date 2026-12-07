@@ -1,0 +1,9 @@
+[package]
+name = "recordify-mp4"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MP4 muxing and trim for EncodedFrame clip plans"
+
+[dependencies]
+recordify-core = { path = "../recordify-core" }

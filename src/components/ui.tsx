@@ -123,6 +123,7 @@ const sameSource = (a: CaptureSource | null, b: CaptureSource | null) => {
   if (!a || !b) return a === b;
   if (a.kind === "display" && b.kind === "display") return a.id === b.id;
   if (a.kind === "window" && b.kind === "window") return a.id === b.id || (a.bundleId === b.bundleId && a.title === b.title);
+  if (a.kind === "portal" && b.kind === "portal") return a.restoreToken === b.restoreToken;
   return false;
 };
 
@@ -160,10 +161,15 @@ export function SourcePicker({
           else if (v !== "missing") onChange(options[Number(v)].source);
         }}
       >
-        <option value="main">Main display</option>
+        <option value="main">Main display / system picker</option>
         {missing && (
           <option value="missing">
-            {value.kind === "window" ? value.title ?? value.bundleId ?? "Window" : "Display"} (unavailable)
+            {value.kind === "window"
+              ? (value.title ?? value.bundleId ?? "Window")
+              : value.kind === "portal"
+                ? "Screen (portal)"
+                : "Display"}{" "}
+            (unavailable)
           </option>
         )}
         {sources && sources.displays.length > 0 && (

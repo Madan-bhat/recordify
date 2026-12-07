@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use recordify_core::CaptureSettings;
-use recordify_macos::CaptureSource;
+use recordify_platform::CaptureSource;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_HOTKEY: &str = "Alt+Shift+S";
@@ -19,14 +19,38 @@ pub struct AppConfig {
     pub onboarding_complete: bool,
 }
 
+fn default_save_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        return base.join("Videos").join("Recordify");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let base = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let videos = std::env::var_os("XDG_VIDEOS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.join("Videos"));
+        return videos.join("Recordify");
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/tmp".into());
+        home.join("Movies").join("Recordify")
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/tmp".into());
         Self {
             capture: CaptureSettings::default(),
             source: None,
             hotkey: DEFAULT_HOTKEY.to_owned(),
-            save_dir: home.join("Movies").join("Recordify"),
+            save_dir: default_save_dir(),
             start_capture_at_launch: true,
             play_sound_on_save: true,
             onboarding_complete: false,

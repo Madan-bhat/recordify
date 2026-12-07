@@ -1,0 +1,18 @@
+[package]
+name = "recordify-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OS facade that re-exports the active Recordify capture backend"
+
+[dependencies]
+recordify-core = { path = "../recordify-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+recordify-macos = { path = "../recordify-macos" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+recordify-windows = { path = "../recordify-windows" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+recordify-linux = { path = "../recordify-linux" }

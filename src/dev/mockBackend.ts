@@ -65,6 +65,8 @@ mockIPC(
   (cmd, args) => {
     const a = args as Record<string, unknown>;
     switch (cmd) {
+      case "get_platform":
+        return "macos";
       case "get_status":
         return status();
       case "get_config":

@@ -7,31 +7,9 @@ use objc2::AllocAnyThread;
 use objc2_core_graphics::{CGDisplayIsBuiltin, CGMainDisplayID};
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{SCContentFilter, SCRunningApplication, SCShareableContent, SCWindow};
-use serde::{Deserialize, Serialize};
+use recordify_core::{CaptureError, CaptureSource, SourceList, SourceOption};
 
-use crate::error::CaptureError;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum CaptureSource {
-    Display { id: u32 },
-    /// Window IDs don't survive app relaunches, so the owning app is kept to find the window again.
-    #[serde(rename_all = "camelCase")]
-    Window { id: u32, bundle_id: Option<String>, title: Option<String> },
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SourceOption {
-    pub source: CaptureSource,
-    pub name: String,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct SourceList {
-    pub displays: Vec<SourceOption>,
-    pub windows: Vec<SourceOption>,
-}
+use crate::error;
 
 struct SendContent(Retained<SCShareableContent>);
 // SCShareableContent is an immutable snapshot; handing it to the waiting thread is safe.
@@ -43,7 +21,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, CaptureError> {
     let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         let result = match unsafe { Retained::retain(content) } {
             Some(content) => Ok(SendContent(content)),
-            None => Err(CaptureError::from_ptr(error, "Screen content isn't available.")),
+            None => Err(error::from_ptr(error, "Screen content isn't available.")),
         };
         let _ = tx.send(result);
     });

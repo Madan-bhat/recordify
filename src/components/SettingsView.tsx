@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, AppConfig, CaptureSettings, Permissions, StatusSnapshot } from "../api";
+import { api, AppConfig, CaptureSettings, Permissions, Platform, StatusSnapshot } from "../api";
 import { formatBytes } from "../format";
 import { HotkeyRecorder, Row, Segmented, SourcePicker, Toggle } from "./ui";
 
@@ -47,6 +47,10 @@ export function SettingsView({
   onRerunOnboarding: () => void;
 }) {
   const permissions = usePermissions();
+  const [platform, setPlatform] = useState<Platform>("macos");
+  useEffect(() => {
+    api.getPlatform().then(setPlatform).catch(() => undefined);
+  }, []);
   const capture = (patch: Partial<CaptureSettings>) => updateConfig((c) => ({ ...c, capture: { ...c.capture, ...patch } }));
   const c = config.capture;
 
@@ -210,15 +214,19 @@ export function SettingsView({
             <Toggle checked={config.playSoundOnSave} onChange={(v) => updateConfig((cfg) => ({ ...cfg, playSoundOnSave: v }))} />
           </Row>
           <Row
-            title="Screen Recording"
+            title={platform === "linux" ? "Screen capture" : "Screen Recording"}
             detail={
-              permissions?.screenRecording === "granted"
-                ? "Allowed."
-                : "Not allowed. Recordify can't capture until you allow it and relaunch."
+              platform === "linux"
+                ? "Linux asks via the system picker when buffering starts."
+                : platform === "windows"
+                  ? "Windows grants display capture automatically; mic is separate."
+                  : permissions?.screenRecording === "granted"
+                    ? "Allowed."
+                    : "Not allowed. Recordify can't capture until you allow it and relaunch."
             }
           >
-            {permissions?.screenRecording === "granted" ? (
-              <span className="pill ok">Allowed</span>
+            {platform !== "macos" || permissions?.screenRecording === "granted" ? (
+              <span className="pill ok">{platform === "macos" ? "Allowed" : "Ready"}</span>
             ) : (
               <div className="button-row">
                 <button className="secondary" onClick={() => api.openPrivacySettings("screen")}>

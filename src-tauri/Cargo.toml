@@ -3,14 +3,14 @@ name = "recordify"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Instant replay clips for macOS"
+description = "Instant replay clips for macOS, Windows, and Linux"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 recordify-core = { path = "../crates/recordify-core" }
-recordify-macos = { path = "../crates/recordify-macos" }
+recordify-platform = { path = "../crates/recordify-platform" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-dialog = "2"

@@ -18,12 +18,9 @@ use objc2_core_media::{
     CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
-use recordify_core::{mix, partial_path, ClipPlan, CHANNELS, SAMPLE_RATE};
+use recordify_core::{mix, partial_path, CaptureError, ClipPlan, AUDIO_BITRATE, CHANNELS, SAMPLE_RATE};
 
 use crate::capture::VideoSample;
-use crate::error::CaptureError;
-
-pub const AUDIO_BITRATE: u32 = 160_000;
 const TIMESCALE: i32 = 600_000;
 const AUDIO_FRAMES_PER_BUFFER: usize = 4800;
 /// Mixer snaps chunk starts within this many frames (10 ms) of the previous chunk's end.

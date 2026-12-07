@@ -1,13 +1,5 @@
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
-use serde::Serialize;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PermissionState {
-    Granted,
-    Denied,
-    NotDetermined,
-}
+pub use recordify_core::PermissionState;
 
 /// Screen Recording access as macOS currently reports it. A grant made while the app is running
 /// only takes effect after relaunching, so `Denied` may persist until then.

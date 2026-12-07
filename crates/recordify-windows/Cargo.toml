@@ -1,0 +1,40 @@
+[package]
+name = "recordify-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows capture backend (Graphics Capture, Media Foundation, WASAPI)"
+
+[dependencies]
+recordify-core = { path = "../recordify-core" }
+recordify-mp4 = { path = "../recordify-mp4" }
+serde = { version = "1", features = ["derive"] }
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+openh264 = { version = "0.8", features = ["source"] }
+windows = { version = "0.58", features = [
+  "Foundation",
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Media_Audio",
+  "Win32_System_Threading",
+  "Win32_Security",
+] }
+windows-core = "0.58"
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile = "3"
+openh264 = { version = "0.8", features = ["source"] }

@@ -9,20 +9,7 @@ use objc2_av_foundation::{
 };
 use objc2_core_media::{CMTime, CMTimeRange};
 use objc2_foundation::{NSString, NSURL};
-use recordify_core::partial_path;
-use serde::Deserialize;
-
-use crate::error::CaptureError;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TrimMode {
-    /// Copies samples without re-encoding, near-instant. Playback is exact in players that honor
-    /// MP4 edit lists; others may show up to 1 s of extra footage before the start.
-    Fast,
-    /// Re-encodes for frame-accurate cuts. Slower.
-    Precise,
-}
+use recordify_core::{partial_path, CaptureError, TrimMode};
 
 fn file_url(path: &Path) -> objc2::rc::Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))

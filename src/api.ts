@@ -18,7 +18,10 @@ export interface CaptureSettings {
 
 export type CaptureSource =
   | { kind: "display"; id: number }
-  | { kind: "window"; id: number; bundleId: string | null; title: string | null };
+  | { kind: "window"; id: number; bundleId: string | null; title: string | null }
+  | { kind: "portal"; restoreToken: string | null };
+
+export type Platform = "macos" | "windows" | "linux";
 
 export interface AppConfig {
   capture: CaptureSettings;
@@ -84,6 +87,7 @@ export interface Toast {
 }
 
 export const api = {
+  getPlatform: () => invoke<Platform>("get_platform"),
   getStatus: () => invoke<StatusSnapshot>("get_status"),
   getConfig: () => invoke<AppConfig>("get_config"),
   setConfig: (config: AppConfig) => invoke<AppConfig>("set_config", { config }),

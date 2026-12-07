@@ -17,14 +17,16 @@ use objc2_screen_capture_kit::{
     SCFrameStatus, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput,
     SCStreamOutputType,
 };
-use recordify_core::{AudioNormalizer, AudioSource, BufferStats, CaptureSettings, ClipPlan, ReplayBuffer};
-use serde::Serialize;
+use recordify_core::{
+    AudioNormalizer, AudioSource, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource,
+    ClipPlan, EventHandler, ReplayBuffer,
+};
 
 use crate::audio::chunk_from_sample;
 use crate::cf;
 use crate::encoder::{is_keyframe, VideoEncoder};
-use crate::error::CaptureError;
-use crate::sources::{make_filter, CaptureSource};
+use crate::error;
+use crate::sources::make_filter;
 
 /// A compressed video sample held in the replay buffer.
 #[derive(Clone)]
@@ -38,27 +40,6 @@ impl VideoSample {
     pub fn pts(&self) -> CMTime {
         unsafe { self.0.presentation_time_stamp() }
     }
-}
-
-#[derive(Debug, Clone)]
-pub enum CaptureEvent {
-    /// The stream stopped on its own (error, system, or the user via the macOS sharing menu).
-    Stopped(CaptureError),
-    /// The captured window closed or was hidden (macOS 15.2+).
-    SourceInactive,
-    SourceActive,
-}
-
-pub type EventHandler = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureInfo {
-    pub width: u32,
-    pub height: u32,
-    pub bitrate: u32,
-    pub hardware_encoder: bool,
-    pub source_label: String,
 }
 
 struct EncoderParams {
@@ -180,7 +161,7 @@ define_class!(
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
             let shared = &self.ivars().shared;
-            let error = CaptureError::from_ns(error);
+            let error = error::from_ns(error);
             log::warn!("stream stopped: {error}");
             if shared.running.swap(false, Ordering::SeqCst) {
                 shared.finish_encoder();
@@ -233,7 +214,7 @@ impl Default for CaptureEngine {
 fn wait_for_completion(start: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>)) -> Result<(), CaptureError> {
     let (tx, rx) = mpsc::sync_channel(1);
     let block = RcBlock::new(move |error: *mut NSError| {
-        let result = if error.is_null() { Ok(()) } else { Err(CaptureError::from_ptr(error, "Capture failed.")) };
+        let result = if error.is_null() { Ok(()) } else { Err(error::from_ptr(error, "Capture failed.")) };
         let _ = tx.send(result);
     });
     start(&block);
@@ -335,7 +316,7 @@ impl CaptureEngine {
             for (kind, label) in outputs {
                 let queue = DispatchQueue::new(label, None);
                 unsafe { stream.addStreamOutput_type_sampleHandlerQueue_error(output, kind, Some(&queue)) }
-                    .map_err(|e| CaptureError::from_ns(&e))?;
+                    .map_err(|e| error::from_ns(&e))?;
                 queues.push(queue);
             }
             shared.running.store(true, Ordering::SeqCst);

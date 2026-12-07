@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recordify_core::{check_space, new_clip_path, remove_stale_partials, BufferStats};
-use recordify_macos::permissions::{self, PermissionState};
-use recordify_macos::{media, write_clip, CaptureEngine, CaptureEvent, CaptureInfo, AUDIO_BITRATE};
+use recordify_platform::permissions::{self, PermissionState};
+use recordify_platform::{media, write_clip, CaptureEngine, CaptureEvent, CaptureInfo, AUDIO_BITRATE};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
