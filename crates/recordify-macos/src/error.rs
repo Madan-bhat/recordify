@@ -31,6 +31,10 @@ impl CaptureError {
         self.code == Some(codes::USER_STOPPED)
     }
 
+    pub fn is_permission_denied(&self) -> bool {
+        matches!(self.code, Some(codes::USER_DECLINED | codes::MISSING_ENTITLEMENTS))
+    }
+
     pub(crate) fn from_ns(error: &NSError) -> Self {
         let domain = error.domain().to_string();
         let code = error.code();

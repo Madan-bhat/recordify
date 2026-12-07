@@ -8,6 +8,7 @@ mod cf;
 pub mod encoder;
 mod error;
 mod export;
+pub mod media;
 pub mod permissions;
 mod sources;
 mod writer;

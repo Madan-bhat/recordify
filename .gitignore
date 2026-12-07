@@ -6,3 +6,6 @@
 target/
 node_modules/
 dist/
+public/__mock/
+*.tsbuildinfo
+src-tauri/gen/

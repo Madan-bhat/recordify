@@ -1,0 +1,168 @@
+use std::sync::Arc;
+
+use recordify_macos::permissions::{self, PermissionState};
+use recordify_macos::{list_sources as list_capture_sources, media, trim, SourceList, TrimMode};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
+use crate::clips::{self, ClipInfo, DurationCache};
+use crate::config::AppConfig;
+use crate::controller::{Controller, StatusSnapshot};
+
+type Ctl<'a> = State<'a, Arc<Controller>>;
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_status(controller: Ctl) -> StatusSnapshot {
+    controller.snapshot()
+}
+
+#[tauri::command]
+pub fn get_config(controller: Ctl) -> AppConfig {
+    controller.config()
+}
+
+#[tauri::command]
+pub fn set_config(controller: Ctl, config: AppConfig) -> Result<AppConfig, String> {
+    controller.update_config(config)
+}
+
+#[tauri::command]
+pub async fn list_sources() -> Result<SourceList, String> {
+    blocking(list_capture_sources).await?.map_err(|e| e.message)
+}
+
+#[tauri::command]
+pub async fn start_capture(controller: Ctl<'_>) -> Result<(), String> {
+    let c = controller.inner().clone();
+    blocking(move || c.start()).await
+}
+
+#[tauri::command]
+pub async fn stop_capture(controller: Ctl<'_>) -> Result<(), String> {
+    let c = controller.inner().clone();
+    blocking(move || c.stop()).await
+}
+
+#[tauri::command]
+pub fn save_clip(controller: Ctl) {
+    controller.save_clip();
+}
+
+#[tauri::command]
+pub async fn list_clips(
+    controller: Ctl<'_>,
+    cache: State<'_, Arc<DurationCache>>,
+) -> Result<Vec<ClipInfo>, String> {
+    let dir = controller.clips_dir();
+    let thumbs = controller.thumbnails_dir();
+    controller.allow_media_dir(&dir);
+    controller.allow_media_dir(&thumbs);
+    let cache = cache.inner().clone();
+    blocking(move || clips::list(&dir, &thumbs, &cache)).await
+}
+
+#[tauri::command]
+pub fn delete_clip(app: AppHandle, controller: Ctl, path: String) -> Result<(), String> {
+    let path = clips::resolve_in(&controller.clips_dir(), &path)?;
+    media::move_to_trash(&path).map_err(|e| e.message)?;
+    let _ = app.emit("clips-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_clip(app: AppHandle, controller: Ctl, path: String, name: String) -> Result<String, String> {
+    let path = clips::resolve_in(&controller.clips_dir(), &path)?;
+    let name = clips::sanitize_name(&name).ok_or("Enter a name.")?;
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+    if path.file_stem().is_some_and(|s| s.to_string_lossy() == name) {
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    let dir = path.parent().ok_or("Invalid path.")?;
+    let target = clips::unique_path(dir, &name, &ext);
+    std::fs::rename(&path, &target).map_err(|e| format!("Rename failed: {e}"))?;
+    let _ = app.emit("clips-changed", ());
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn export_clip(
+    app: AppHandle,
+    controller: Ctl<'_>,
+    path: String,
+    start: f64,
+    end: f64,
+    mode: TrimMode,
+) -> Result<String, String> {
+    let source = clips::resolve_in(&controller.clips_dir(), &path)?;
+    let result = blocking(move || {
+        let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Clip".into());
+        let dir = source.parent().expect("clip has a parent").to_path_buf();
+        let target = clips::unique_path(&dir, &format!("{stem} (edited)"), "mp4");
+        trim(&source, &target, start, end, mode).map(|()| target)
+    })
+    .await?
+    .map_err(|e| e.message)?;
+    let _ = app.emit("clips-changed", ());
+    Ok(result.to_string_lossy().into_owned())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    screen_recording: PermissionState,
+    microphone: PermissionState,
+}
+
+#[tauri::command]
+pub fn get_permissions() -> Permissions {
+    Permissions { screen_recording: permissions::screen_recording(), microphone: permissions::microphone() }
+}
+
+/// Returns whether access is granted now. macOS shows its prompt only once; after that the
+/// user has to enable Recordify in System Settings and relaunch.
+#[tauri::command]
+pub fn request_screen_permission() -> bool {
+    permissions::request_screen_recording()
+}
+
+#[tauri::command]
+pub async fn request_microphone_permission() -> Result<bool, String> {
+    blocking(permissions::request_microphone).await
+}
+
+#[tauri::command]
+pub fn open_privacy_settings(pane: String) -> Result<(), String> {
+    let anchor = match pane.as_str() {
+        "microphone" => "Privacy_Microphone",
+        _ => "Privacy_ScreenCapture",
+    };
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal_clip(controller: Ctl, path: String) -> Result<(), String> {
+    let path = clips::resolve_in(&controller.clips_dir(), &path)?;
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_clips_folder(controller: Ctl) -> Result<(), String> {
+    let dir = controller.clips_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn relaunch(app: AppHandle) {
+    app.restart();
+}
+
+#[tauri::command]
+pub fn hide_window(app: AppHandle) {
+    crate::hide_main_window(&app);
+}

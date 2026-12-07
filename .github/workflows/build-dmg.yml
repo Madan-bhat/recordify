@@ -16,31 +16,39 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Toolchain
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-          xcodebuild -version
-          swift --version
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      # The pipeline test drives the real hardware encoder and AVFoundation writer.
       - name: Test
-        run: swift test
+        run: cargo test --workspace --locked
 
-      - name: Build app
+      - name: Build app and DMG
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
-          scripts/build-app.sh
-
-      - name: Make DMG
-        run: scripts/make-dmg.sh
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          npx tauri build --bundles app,dmg --config "{\"version\":\"$VERSION\"}"
 
       - uses: actions/upload-artifact@v6
         with:
           name: Recordify-dmg
-          path: build/*.dmg
+          path: target/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/*.dmg --title "Recordify $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" target/release/bundle/dmg/*.dmg --title "Recordify $GITHUB_REF_NAME" --generate-notes

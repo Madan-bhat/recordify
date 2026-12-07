@@ -1,0 +1,242 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { useEffect, useState } from "react";
+import { api, AppConfig, CaptureSettings, Permissions, StatusSnapshot } from "../api";
+import { formatBytes } from "../format";
+import { HotkeyRecorder, Row, Segmented, SourcePicker, Toggle } from "./ui";
+
+type Update = (change: (c: AppConfig) => AppConfig) => Promise<void>;
+
+export const RESOLUTIONS = [
+  { value: 720, label: "720p" },
+  { value: 1080, label: "1080p" },
+  { value: 1440, label: "1440p" },
+  { value: 0, label: "Native" },
+];
+
+export function usePermissions() {
+  const [permissions, setPermissions] = useState<Permissions | null>(null);
+  useEffect(() => {
+    const load = () => api.getPermissions().then(setPermissions);
+    load();
+    window.addEventListener("focus", load);
+    const timer = setInterval(load, 2000);
+    return () => {
+      window.removeEventListener("focus", load);
+      clearInterval(timer);
+    };
+  }, []);
+  return permissions;
+}
+
+export async function chooseFolder(current: string): Promise<string | null> {
+  const picked = await open({ directory: true, defaultPath: current, title: "Choose where to save clips" });
+  return typeof picked === "string" ? picked : null;
+}
+
+export function SettingsView({
+  config,
+  status,
+  updateConfig,
+  onError,
+  onRerunOnboarding,
+}: {
+  config: AppConfig;
+  status: StatusSnapshot;
+  updateConfig: Update;
+  onError: (text: string) => void;
+  onRerunOnboarding: () => void;
+}) {
+  const permissions = usePermissions();
+  const capture = (patch: Partial<CaptureSettings>) => updateConfig((c) => ({ ...c, capture: { ...c.capture, ...patch } }));
+  const c = config.capture;
+
+  return (
+    <div className="page settings">
+      <header className="page-header" data-tauri-drag-region>
+        <div data-tauri-drag-region>
+          <h1>Settings</h1>
+          <p className="subtitle">Changes apply right away. Capture restarts if needed.</p>
+        </div>
+      </header>
+
+      <section>
+        <h2>Capture</h2>
+        <div className="group">
+          <Row title="Source" detail="Capture a whole display or follow a single window.">
+            <SourcePicker value={config.source} onChange={(source) => updateConfig((cfg) => ({ ...cfg, source }))} onError={onError} />
+          </Row>
+          <Row
+            title="Replay length"
+            detail={`Keeps about ${formatBytes(status.memoryEstimateBytes)} of compressed video in memory.`}
+          >
+            <div className="slider">
+              <input
+                type="range"
+                min={5}
+                max={120}
+                step={5}
+                value={c.bufferSeconds}
+                onChange={(e) => capture({ bufferSeconds: Number(e.target.value) })}
+              />
+              <span className="slider-value">{c.bufferSeconds}s</span>
+            </div>
+          </Row>
+          <Row title="Resolution" detail="Output height. Native keeps every pixel but uses more memory.">
+            <Segmented
+              value={c.maxHeight ?? 0}
+              options={RESOLUTIONS}
+              onChange={(v) => capture({ maxHeight: v === 0 ? null : v })}
+            />
+          </Row>
+          <Row title="Frame rate">
+            <Segmented
+              value={c.framesPerSecond}
+              options={[
+                { value: 30, label: "30 fps" },
+                { value: 60, label: "60 fps" },
+              ]}
+              onChange={(v) => capture({ framesPerSecond: v })}
+            />
+          </Row>
+          <Row title="Quality">
+            <Segmented
+              value={c.quality}
+              options={[
+                { value: "low", label: "Low" },
+                { value: "medium", label: "Medium" },
+                { value: "high", label: "High" },
+              ]}
+              onChange={(v) => capture({ quality: v })}
+            />
+          </Row>
+          <Row title="Codec" detail="HEVC makes smaller files; H.264 plays everywhere.">
+            <Segmented
+              value={c.codec}
+              options={[
+                { value: "h264", label: "H.264" },
+                { value: "hevc", label: "HEVC" },
+              ]}
+              onChange={(v) => capture({ codec: v })}
+            />
+          </Row>
+          <Row title="Show cursor">
+            <Toggle checked={c.showsCursor} onChange={(v) => capture({ showsCursor: v })} />
+          </Row>
+          {status.info && (
+            <div className="info-line">
+              Now capturing {status.info.sourceLabel} at {status.info.width}×{status.info.height},{" "}
+              {(status.info.bitrate / 1e6).toFixed(1)} Mbps, {status.info.hardwareEncoder ? "hardware" : "software"} encoder.
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h2>Audio</h2>
+        <div className="group">
+          <Row title="System audio" detail="Sound from apps, excluding Recordify itself.">
+            <Toggle checked={c.captureSystemAudio} onChange={(v) => capture({ captureSystemAudio: v })} />
+          </Row>
+          <Row
+            title="Microphone"
+            detail={
+              permissions?.microphone === "denied" ? (
+                <span className="warn-text">
+                  Microphone access is off.{" "}
+                  <button className="link" onClick={() => api.openPrivacySettings("microphone")}>
+                    Open System Settings
+                  </button>
+                </span>
+              ) : (
+                "Mixed into the clip with system audio."
+              )
+            }
+          >
+            <Toggle checked={c.captureMicrophone} onChange={(v) => capture({ captureMicrophone: v })} />
+          </Row>
+        </div>
+      </section>
+
+      <section>
+        <h2>Shortcut</h2>
+        <div className="group">
+          <Row
+            title="Save clip"
+            detail={
+              status.hotkeyRegistered ? (
+                "Works from any app. Click to record a new shortcut."
+              ) : (
+                <span className="warn-text">This shortcut couldn't be registered. Try another one.</span>
+              )
+            }
+          >
+            <HotkeyRecorder value={config.hotkey} onChange={(hotkey) => updateConfig((cfg) => ({ ...cfg, hotkey }))} />
+          </Row>
+        </div>
+      </section>
+
+      <section>
+        <h2>Storage</h2>
+        <div className="group">
+          <Row title="Save clips to" detail={<span className="path">{config.saveDir}</span>}>
+            <div className="button-row">
+              <button className="secondary" onClick={() => api.openClipsFolder()}>
+                Open
+              </button>
+              <button
+                className="secondary"
+                onClick={async () => {
+                  const dir = await chooseFolder(config.saveDir);
+                  if (dir) updateConfig((cfg) => ({ ...cfg, saveDir: dir }));
+                }}
+              >
+                Change…
+              </button>
+            </div>
+          </Row>
+        </div>
+      </section>
+
+      <section>
+        <h2>General</h2>
+        <div className="group">
+          <Row title="Start buffering when Recordify opens">
+            <Toggle
+              checked={config.startCaptureAtLaunch}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, startCaptureAtLaunch: v }))}
+            />
+          </Row>
+          <Row title="Play a sound when a clip is saved">
+            <Toggle checked={config.playSoundOnSave} onChange={(v) => updateConfig((cfg) => ({ ...cfg, playSoundOnSave: v }))} />
+          </Row>
+          <Row
+            title="Screen Recording"
+            detail={
+              permissions?.screenRecording === "granted"
+                ? "Allowed."
+                : "Not allowed. Recordify can't capture until you allow it and relaunch."
+            }
+          >
+            {permissions?.screenRecording === "granted" ? (
+              <span className="pill ok">Allowed</span>
+            ) : (
+              <div className="button-row">
+                <button className="secondary" onClick={() => api.openPrivacySettings("screen")}>
+                  Open Settings
+                </button>
+                <button className="secondary" onClick={() => api.relaunch()}>
+                  Relaunch
+                </button>
+              </div>
+            )}
+          </Row>
+          <Row title="Setup assistant" detail="Walk through permissions and basics again.">
+            <button className="secondary" onClick={onRerunOnboarding}>
+              Run Again
+            </button>
+          </Row>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,82 @@
+import { useCallback, useState } from "react";
+import { ClipInfo } from "./api";
+import { useClips, useConfig, useStatus, useToasts } from "./hooks";
+import { Sidebar, View } from "./components/Sidebar";
+import { ClipsView } from "./components/ClipsView";
+import { Editor } from "./components/Editor";
+import { SettingsView } from "./components/SettingsView";
+import { Onboarding } from "./components/Onboarding";
+import { Toasts } from "./components/Toasts";
+
+export default function App() {
+  const { toasts, push, dismiss } = useToasts();
+  const showError = useCallback((text: string) => push({ text, isError: true }), [push]);
+  const [config, updateConfig] = useConfig(showError);
+  const status = useStatus();
+  const [clips, refreshClips] = useClips();
+  const [view, setView] = useState<View>("clips");
+  const [editing, setEditing] = useState<ClipInfo | null>(null);
+  const [rerunOnboarding, setRerunOnboarding] = useState(false);
+
+  if (!config || !status) return <div className="loading" />;
+
+  if (!config.onboardingComplete || rerunOnboarding) {
+    return (
+      <>
+        <Onboarding
+          config={config}
+          updateConfig={updateConfig}
+          onError={showError}
+          onDone={() => {
+            setRerunOnboarding(false);
+            setView("clips");
+          }}
+        />
+        <Toasts toasts={toasts} onDismiss={dismiss} />
+      </>
+    );
+  }
+
+  return (
+    <div className="app">
+      <Sidebar
+        view={editing ? "clips" : view}
+        onNavigate={(v) => {
+          setEditing(null);
+          setView(v);
+        }}
+        status={status}
+        clipCount={clips?.length ?? 0}
+      />
+      <main className="content">
+        {editing ? (
+          <Editor
+            key={editing.path}
+            clip={editing}
+            onClose={() => setEditing(null)}
+            onChanged={(next) => {
+              refreshClips();
+              if (next) setEditing(next);
+            }}
+            onDeleted={() => {
+              setEditing(null);
+              refreshClips();
+            }}
+            toast={push}
+          />
+        ) : view === "clips" ? (
+          <ClipsView clips={clips} status={status} onOpen={setEditing} toast={push} />
+        ) : (
+          <SettingsView
+            config={config}
+            status={status}
+            updateConfig={updateConfig}
+            onError={showError}
+            onRerunOnboarding={() => setRerunOnboarding(true)}
+          />
+        )}
+      </main>
+      <Toasts toasts={toasts} onDismiss={dismiss} />
+    </div>
+  );
+}

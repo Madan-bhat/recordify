@@ -1,0 +1,132 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod clips;
+mod commands;
+mod config;
+mod controller;
+mod system;
+mod tray;
+
+use std::sync::Arc;
+
+use tauri::{ActivationPolicy, AppHandle, Manager, RunEvent, WindowEvent};
+
+use crate::clips::DurationCache;
+use crate::controller::Controller;
+
+/// Human-readable form of a shortcut string like `Alt+Shift+S` (⌥⇧S).
+pub fn hotkey_label(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "cmd" | "command" | "super" | "commandorcontrol" | "cmdorctrl" => "⌘".to_owned(),
+            "ctrl" | "control" => "⌃".to_owned(),
+            "alt" | "option" => "⌥".to_owned(),
+            "shift" => "⇧".to_owned(),
+            _ => part.trim_start_matches("Key").trim_start_matches("Digit").to_owned(),
+        })
+        .collect()
+}
+
+/// Shows the window with a Dock icon; the app is menu-bar only while the window is hidden.
+pub fn show_main_window(app: &AppHandle) {
+    let _ = app.set_activation_policy(ActivationPolicy::Regular);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+pub fn hide_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    let app = tauri::Builder::default()
+        // A second launch forwards its arguments here, so `Recordify --save-clip` works from
+        // scripts, Shortcuts, or a Stream Deck while the app is running.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let controller = app.state::<Arc<Controller>>().inner().clone();
+            if args.iter().any(|a| a == "--save-clip") {
+                controller.save_clip();
+            } else if args.iter().any(|a| a == "--toggle-capture") {
+                std::thread::spawn(move || controller.toggle());
+            } else {
+                show_main_window(app);
+            }
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_status,
+            commands::get_config,
+            commands::set_config,
+            commands::list_sources,
+            commands::start_capture,
+            commands::stop_capture,
+            commands::save_clip,
+            commands::list_clips,
+            commands::delete_clip,
+            commands::rename_clip,
+            commands::export_clip,
+            commands::get_permissions,
+            commands::request_screen_permission,
+            commands::request_microphone_permission,
+            commands::open_privacy_settings,
+            commands::reveal_clip,
+            commands::open_clips_folder,
+            commands::relaunch,
+            commands::hide_window,
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let config_path = app.path().app_config_dir()?.join("settings.json");
+            let controller = Controller::new(handle.clone(), config_path);
+            app.manage(controller.clone());
+            app.manage(Arc::new(DurationCache::default()));
+
+            tray::build(&handle)?;
+            controller.register_hotkey();
+            controller.allow_media_dir(&controller.clips_dir());
+            controller.allow_media_dir(&controller.thumbnails_dir());
+            system::observe_sleep_and_lock(&controller);
+
+            let config = controller.config();
+            if config.onboarding_complete {
+                let _ = handle.set_activation_policy(ActivationPolicy::Accessory);
+                if config.start_capture_at_launch {
+                    let c = controller.clone();
+                    std::thread::spawn(move || c.start());
+                }
+            } else {
+                show_main_window(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                hide_main_window(window.app_handle());
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Recordify");
+
+    app.run(|app, event| match event {
+        RunEvent::Exit => {
+            if let Some(controller) = app.try_state::<Arc<Controller>>() {
+                controller.shutdown();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main_window(app),
+        _ => {}
+    });
+}
