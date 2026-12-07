@@ -33,7 +33,7 @@ jobs:
       - name: Make DMG
         run: scripts/make-dmg.sh
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: Recordify-dmg
           path: build/*.dmg
