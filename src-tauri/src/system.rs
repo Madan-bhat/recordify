@@ -66,23 +66,63 @@ pub fn observe_sleep_and_lock(controller: &std::sync::Arc<crate::controller::Con
 
 /// Local time as `yyyy-mm-dd at HH.MM.SS`.
 pub fn local_timestamp() -> String {
-    let now = unsafe { libc::time(std::ptr::null_mut()) };
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    #[cfg(windows)]
-    unsafe {
-        libc::localtime_s(&mut tm, &now);
-    }
     #[cfg(not(windows))]
-    unsafe {
-        libc::localtime_r(&now, &mut tm);
+    {
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&now, &mut tm) };
+        return format!(
+            "{:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        );
     }
-    format!(
-        "{:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
-    )
+    #[cfg(windows)]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        // Format via Windows localtime without pulling Unix-only libc symbols.
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        extern "C" {
+            fn _localtime64_s(tm: *mut LibcTm, time: *const i64) -> i32;
+        }
+        #[repr(C)]
+        struct LibcTm {
+            tm_sec: i32,
+            tm_min: i32,
+            tm_hour: i32,
+            tm_mday: i32,
+            tm_mon: i32,
+            tm_year: i32,
+            tm_wday: i32,
+            tm_yday: i32,
+            tm_isdst: i32,
+        }
+        let mut tm = LibcTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 1,
+            tm_mon: 0,
+            tm_year: 70,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+        };
+        unsafe {
+            let _ = _localtime64_s(&mut tm, &secs);
+        }
+        format!(
+            "{:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        )
+    }
 }

@@ -1,4 +1,3 @@
-use std::ffi::CString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -25,13 +24,36 @@ impl fmt::Display for InsufficientSpace {
 
 impl std::error::Error for InsufficientSpace {}
 
+#[cfg(not(windows))]
 pub fn available_bytes(dir: &Path) -> Option<u64> {
+    use std::ffi::CString;
     let path = CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
         return None;
     }
     Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+#[cfg(windows)]
+pub fn available_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_bytes_available: *mut u64,
+            total_bytes: *mut u64,
+            total_free_bytes: *mut u64,
+        ) -> i32;
+    }
+
+    let mut wide: Vec<u16> = dir.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let mut free = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
 }
 
 pub fn check_space(bytes: u64, dir: &Path) -> Result<(), InsufficientSpace> {
