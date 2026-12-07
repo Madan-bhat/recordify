@@ -1,0 +1,30 @@
+[package]
+name = "recordify-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "macOS capture backend for Recordify: ScreenCaptureKit, VideoToolbox, AVFoundation via objc2"
+
+[dependencies]
+recordify-core = { path = "../recordify-core" }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-video-toolbox = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-avf-audio = "0.3"
+objc2-screen-capture-kit = "0.3"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = "0.3"
+libc = "0.2"

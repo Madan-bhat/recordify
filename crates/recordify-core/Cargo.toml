@@ -1,0 +1,10 @@
+[package]
+name = "recordify-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-independent replay buffer, audio mixing, and clip logic for Recordify"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+libc = "0.2"
