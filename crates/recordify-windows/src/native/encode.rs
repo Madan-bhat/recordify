@@ -1,4 +1,4 @@
-use openh264::encoder::{Encoder, EncoderConfig, BitRate, FrameRate, IntraFramePeriod};
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
 use recordify_core::{CaptureError, EncodedFrame, VideoCodec};
@@ -16,7 +16,7 @@ impl SoftEncoder {
         let h = height & !1;
         let api = OpenH264API::from_source();
         let config = EncoderConfig::new()
-            .max_frame_rate(FrameRate::from_hz(f64::from(fps.max(1))))
+            .max_frame_rate(FrameRate::from_hz(fps.max(1) as f32))
             .bitrate(BitRate::from_bps(bitrate.max(500_000)))
             .intra_frame_period(IntraFramePeriod::from_num_frames(fps.max(1)));
         let encoder = Encoder::with_api_config(api, config)
@@ -27,7 +27,7 @@ impl SoftEncoder {
     pub fn encode_bgra(&mut self, bgra: &[u8], stride: usize, pts_secs: f64) -> Result<Option<EncodedFrame>, CaptureError> {
         let w = self.width as usize;
         let h = self.height as usize;
-        if bgra.len() < stride * h {
+        if bgra.len() < stride.saturating_mul(h) {
             return Err(CaptureError::new("Captured frame was too small."));
         }
         let mut rgb = vec![0u8; w * h * 3];

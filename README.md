@@ -8,7 +8,7 @@ Clips can be trimmed in a built-in editor. Nothing leaves your machine: no accou
 | --- | --- | --- |
 | **macOS 15+** (Apple Silicon) | ScreenCaptureKit + VideoToolbox + AVFoundation (`objc2`) | Production — verified on M1 Air |
 | **Windows 10 1903+** | DXGI Desktop Duplication + OpenH264 (+ WASAPI audio) | MVP — CI builds + synthetic pipeline test |
-| **Linux** (PipeWire / portal) | xdg-desktop-portal Screencast + OpenH264 | MVP — portal session + synthetic pipeline test |
+| **Linux** | OpenH264 encode + MP4 mux; portal/PipeWire capture next | MVP — CI builds + synthetic pipeline test (placeholder capture frames until portal lands) |
 
 - **App shell:** [Tauri 2](https://tauri.app) with a React + TypeScript UI.
 - **Shared logic:** `crates/recordify-core` (ring buffer, settings, mixing) and `crates/recordify-mp4` (Win/Linux mux/trim).

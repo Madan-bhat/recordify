@@ -23,7 +23,7 @@ fn tone(seconds: f64, hz: f64) -> Vec<f32> {
 fn encode_pattern(seconds: f64, fps: u32, width: u32, height: u32) -> Vec<EncodedFrame> {
     let api = OpenH264API::from_source();
     let config = EncoderConfig::new()
-        .max_frame_rate(FrameRate::from_hz(fps as f64))
+        .max_frame_rate(FrameRate::from_hz(fps as f32))
         .bitrate(BitRate::from_bps(2_000_000))
         .intra_frame_period(IntraFramePeriod::from_num_frames(fps));
     let mut encoder = Encoder::with_api_config(api, config).expect("encoder");

@@ -16,7 +16,7 @@ impl SoftEncoder {
         let h = height & !1;
         let api = OpenH264API::from_source();
         let config = EncoderConfig::new()
-            .max_frame_rate(FrameRate::from_hz(f64::from(fps.max(1))))
+            .max_frame_rate(FrameRate::from_hz(fps.max(1) as f32))
             .bitrate(BitRate::from_bps(bitrate.max(500_000)))
             .intra_frame_period(IntraFramePeriod::from_num_frames(fps.max(1)));
         let encoder = Encoder::with_api_config(api, config)
