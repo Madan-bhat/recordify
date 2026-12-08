@@ -33,6 +33,10 @@ impl Writer {
         self.buf.extend_from_slice(&v.to_be_bytes());
     }
 
+    pub fn write_i16(&mut self, v: i16) {
+        self.buf.extend_from_slice(&v.to_be_bytes());
+    }
+
     pub fn write_i32(&mut self, v: i32) {
         self.buf.extend_from_slice(&v.to_be_bytes());
     }

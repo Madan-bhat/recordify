@@ -39,7 +39,8 @@ unsafe extern "system" fn enum_monitor(
 ) -> BOOL {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-    if unsafe { GetMonitorInfoW(monitor, &mut info as *mut _ as *mut _) }.as_bool() {
+    // windows 0.58 returns Result for GetMonitorInfoW.
+    if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.is_ok() {
         let mut displays = DISPLAYS.lock().unwrap();
         let index = displays.len();
         let id = monitor.0 as usize as u32;
@@ -65,7 +66,7 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _lparam: LPARAM) -> BOOL {
             return BOOL(1);
         }
         let mut rect = RECT::default();
-        if !GetClientRect(hwnd, &mut rect).as_bool() {
+        if GetClientRect(hwnd, &mut rect).is_err() {
             return BOOL(1);
         }
         let w = rect.right - rect.left;

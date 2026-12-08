@@ -157,6 +157,88 @@ fn parse_mp4(data: &[u8]) -> Result<ParsedMp4, String> {
     let mdat_data_start = mdat_data_start;
     let _ = mdat_offset;
 
+    // Parse each trak separately so the audio track doesn't overwrite video sample tables.
+    let mut video_track: Option<TrackTables> = None;
+    let mut pos = 0usize;
+    while pos + 8 <= moov.len() {
+        let size = u32::from_be_bytes(moov[pos..pos + 4].try_into().unwrap()) as usize;
+        if size < 8 || pos + size > moov.len() {
+            break;
+        }
+        let typ = &moov[pos + 4..pos + 8];
+        if typ == b"trak" {
+            let tables = parse_track(&moov[pos + 8..pos + size]);
+            if !tables.avcc.is_empty() {
+                video_track = Some(tables);
+            }
+        }
+        pos += size;
+    }
+
+    let track = video_track.ok_or_else(|| "Unsupported MP4 layout for trim".to_owned())?;
+    if track.sample_sizes.is_empty() || track.chunk_offsets.is_empty() {
+        return Err("Unsupported MP4 layout for trim".into());
+    }
+
+    // Expand durations
+    let mut durations = Vec::with_capacity(track.sample_sizes.len());
+    for (count, delta) in track.sample_deltas {
+        for _ in 0..count {
+            durations.push(delta);
+        }
+    }
+    while durations.len() < track.sample_sizes.len() {
+        durations.push(3_000);
+    }
+
+    let sync: std::collections::HashSet<u32> = track.sync_samples.into_iter().collect();
+
+    // With one sample per chunk (our writer), offsets map 1:1.
+    let mut samples = Vec::with_capacity(track.sample_sizes.len());
+    for (i, size) in track.sample_sizes.iter().enumerate() {
+        let off = if i < track.chunk_offsets.len() {
+            track.chunk_offsets[i] as usize
+        } else if !track.chunk_offsets.is_empty() {
+            let base = track.chunk_offsets[0] as usize;
+            let preceding: usize = track.sample_sizes[..i].iter().map(|s| *s as usize).sum();
+            base + preceding
+        } else {
+            return Err("Missing chunk offsets".into());
+        };
+        // Chunk offsets are absolute file offsets (ftyp + mdat header + payload).
+        let end = off + *size as usize;
+        if end > data.len() {
+            return Err("Sample extends past file".into());
+        }
+        samples.push(ParsedSample {
+            data: data[off..end].to_vec(),
+            duration: durations[i],
+            keyframe: sync.is_empty() || sync.contains(&(i as u32 + 1)),
+        });
+    }
+
+    let _ = (mdat_data_start, to_avcc, avcc_nals, is_annex_b, nal_type, PathBuf::new());
+    Ok(ParsedMp4 {
+        timescale: track.timescale,
+        width: track.width,
+        height: track.height,
+        avcc: track.avcc,
+        samples,
+    })
+}
+
+struct TrackTables {
+    timescale: u32,
+    width: u32,
+    height: u32,
+    avcc: Vec<u8>,
+    sample_sizes: Vec<u32>,
+    sample_deltas: Vec<(u32, u32)>,
+    sync_samples: Vec<u32>,
+    chunk_offsets: Vec<u64>,
+}
+
+fn parse_track(trak: &[u8]) -> TrackTables {
     let mut timescale = 90_000u32;
     let mut width = 1280u32;
     let mut height = 720u32;
@@ -165,19 +247,17 @@ fn parse_mp4(data: &[u8]) -> Result<ParsedMp4, String> {
     let mut sample_deltas: Vec<(u32, u32)> = Vec::new();
     let mut sync_samples: Vec<u32> = Vec::new();
     let mut chunk_offsets: Vec<u64> = Vec::new();
-    let mut samples_per_chunk: Vec<(u32, u32)> = Vec::new(); // first_chunk, samples_per_chunk
 
-    walk_boxes(moov, &mut |typ, body| {
+    walk_boxes(trak, &mut |typ, body| {
         match typ {
             b"mdhd" if body.len() >= 20 => {
-                // version 0
+                // version 0: version/flags(4) + creation(4) + modification(4) + timescale(4)
                 timescale = u32::from_be_bytes(body[12..16].try_into().unwrap());
             }
             b"avcC" => avcc = body.to_vec(),
             b"avc1" if body.len() >= 32 => {
                 width = u16::from_be_bytes(body[24..26].try_into().unwrap()) as u32;
                 height = u16::from_be_bytes(body[26..28].try_into().unwrap()) as u32;
-                // nested avcC
                 if let Some(nested) = find_child(body, b"avcC") {
                     avcc = nested;
                 }
@@ -232,66 +312,20 @@ fn parse_mp4(data: &[u8]) -> Result<ParsedMp4, String> {
                     .map(|c| u64::from_be_bytes(c.try_into().unwrap()))
                     .collect();
             }
-            b"stsc" if body.len() >= 8 => {
-                let count = u32::from_be_bytes(body[4..8].try_into().unwrap()) as usize;
-                samples_per_chunk = body[8..]
-                    .chunks_exact(12)
-                    .take(count)
-                    .map(|c| {
-                        (
-                            u32::from_be_bytes(c[0..4].try_into().unwrap()),
-                            u32::from_be_bytes(c[4..8].try_into().unwrap()),
-                        )
-                    })
-                    .collect();
-            }
             _ => {}
         }
     });
 
-    if avcc.is_empty() || sample_sizes.is_empty() || chunk_offsets.is_empty() {
-        return Err("Unsupported MP4 layout for trim".into());
+    TrackTables {
+        timescale,
+        width,
+        height,
+        avcc,
+        sample_sizes,
+        sample_deltas,
+        sync_samples,
+        chunk_offsets,
     }
-
-    // Expand durations
-    let mut durations = Vec::with_capacity(sample_sizes.len());
-    for (count, delta) in sample_deltas {
-        for _ in 0..count {
-            durations.push(delta);
-        }
-    }
-    while durations.len() < sample_sizes.len() {
-        durations.push(3_000);
-    }
-
-    let sync: std::collections::HashSet<u32> = sync_samples.into_iter().collect();
-
-    // With one sample per chunk (our writer), offsets map 1:1.
-    let mut samples = Vec::with_capacity(sample_sizes.len());
-    for (i, size) in sample_sizes.iter().enumerate() {
-        let off = if i < chunk_offsets.len() {
-            chunk_offsets[i] as usize
-        } else if !chunk_offsets.is_empty() {
-            // Fallback contiguous after first chunk
-            let base = chunk_offsets[0] as usize;
-            let preceding: usize = sample_sizes[..i].iter().map(|s| *s as usize).sum();
-            base + preceding
-        } else {
-            return Err("Missing chunk offsets".into());
-        };
-        let end = off + *size as usize;
-        if end > data.len() {
-            return Err("Sample extends past file".into());
-        }
-        samples.push(ParsedSample {
-            data: data[off..end].to_vec(),
-            duration: durations[i],
-            keyframe: sync.is_empty() || sync.contains(&(i as u32 + 1)),
-        });
-    }
-
-    let _ = (mdat_data_start, samples_per_chunk, to_avcc, avcc_nals, is_annex_b, nal_type, PathBuf::new());
-    Ok(ParsedMp4 { timescale, width, height, avcc, samples })
 }
 
 fn walk_boxes(data: &[u8], visit: &mut dyn FnMut(&[u8; 4], &[u8])) {
@@ -303,27 +337,10 @@ fn walk_boxes(data: &[u8], visit: &mut dyn FnMut(&[u8; 4], &[u8])) {
         }
         let mut typ = [0u8; 4];
         typ.copy_from_slice(&data[pos + 4..pos + 8]);
-        let body_start = if matches!(&typ, b"meta" | b"stsd") {
-            // full boxes — skip version/flags for stsd children differently; still recurse whole body
-            pos + 8
-        } else {
-            pos + 8
-        };
-        let body = &data[body_start..pos + size];
-        // For full boxes, body includes version/flags; strip for known ones when visiting content
-        let content = if matches!(
-            &typ,
-            b"mdhd" | b"stsz" | b"stts" | b"stss" | b"stco" | b"co64" | b"stsc" | b"stsd" | b"tkhd" | b"mvhd"
-        ) {
-            if body.len() >= 4 {
-                &body[4..]
-            } else {
-                body
-            }
-        } else {
-            body
-        };
-        visit(&typ, content);
+        // Body is always payload after size+type. Full-box parsers below expect
+        // version/flags still present at the start of `body`.
+        let body = &data[pos + 8..pos + size];
+        visit(&typ, body);
         // Recurse into containers
         if matches!(
             &typ,
@@ -331,11 +348,10 @@ fn walk_boxes(data: &[u8], visit: &mut dyn FnMut(&[u8; 4], &[u8])) {
         ) {
             walk_boxes(body, visit);
         } else if &typ == b"stsd" && body.len() > 8 {
-            // sample entries after entry count
-            let entries = &body[4..]; // after version/flags already stripped? careful
-            walk_boxes(entries, visit);
+            // stsd: version/flags (4) + entry_count (4) + sample entries
+            walk_boxes(&body[8..], visit);
         } else if &typ == b"avc1" {
-            // sample entry header is 78 bytes typically before extensions; search children
+            // VisualSampleEntry fixed header is 78 bytes before extension boxes.
             if body.len() > 78 {
                 walk_boxes(&body[78..], visit);
             }
@@ -354,4 +370,83 @@ fn find_child(sample_entry: &[u8], want: &[u8; 4]) -> Option<Vec<u8>> {
         }
     });
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recordify_core::{ClipPlan, EncodedFrame, PcmChunk, TrimMode, VideoCodec, SAMPLE_RATE};
+    use std::path::PathBuf;
+
+    fn tone(seconds: f64) -> Vec<f32> {
+        let n = (seconds * SAMPLE_RATE) as usize;
+        let mut samples = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let t = i as f64 / SAMPLE_RATE;
+            let s = (t * 440.0 * std::f64::consts::TAU).sin() as f32 * 0.2;
+            samples.push(s);
+            samples.push(s);
+        }
+        samples
+    }
+
+    fn fake_avcc() -> Vec<u8> {
+        // Minimal AVCDecoderConfigurationRecord with tiny SPS/PPS placeholders.
+        let sps = [0x67u8, 0x42, 0x00, 0x1e, 0xab, 0x40, 0xf0, 0x28, 0xd3, 0x70];
+        let pps = [0x68u8, 0xce, 0x38, 0x80];
+        let mut avcc = vec![0x01, 0x42, 0x00, 0x1e, 0xff, 0xe1, 0x00, sps.len() as u8];
+        avcc.extend_from_slice(&sps);
+        avcc.push(0x01);
+        avcc.extend_from_slice(&(pps.len() as u16).to_be_bytes());
+        avcc.extend_from_slice(&pps);
+        avcc
+    }
+
+    fn fake_frame(pts: f64, keyframe: bool) -> EncodedFrame {
+        let nal_type = if keyframe { 0x65 } else { 0x41 };
+        let nal = vec![nal_type, 0x88, 0x84, 0x00, 0x01, 0x02, 0x03, 0x04];
+        let mut data = (nal.len() as u32).to_be_bytes().to_vec();
+        data.extend_from_slice(&nal);
+        EncodedFrame {
+            data,
+            pts_secs: pts,
+            duration_secs: 1.0 / 30.0,
+            keyframe,
+            width: 320,
+            height: 180,
+            codec: VideoCodec::H264,
+            annex_b: false,
+            codec_config: Some(fake_avcc()),
+        }
+    }
+
+    #[test]
+    fn write_and_trim_round_trip() {
+        let dir = std::env::temp_dir().join(format!("recordify-mp4-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("clip.mp4");
+        let mut video = Vec::new();
+        for i in 0..60 {
+            video.push(fake_frame(i as f64 / 30.0, i % 30 == 0));
+        }
+        let video_bytes = video.iter().map(|f| f.data.len()).sum();
+        let plan = ClipPlan {
+            video,
+            start: 0.0,
+            starts_on_keyframe: true,
+            end: 2.0,
+            audio: vec![vec![PcmChunk::new(0.0, tone(2.0))]],
+            video_bytes,
+        };
+        write_clip(&plan, &clip).expect("write");
+        assert!(clip.metadata().unwrap().len() > 100);
+
+        let fast = dir.join("fast.mp4");
+        trim(&clip, &fast, 0.2, 1.2, TrimMode::Fast).expect("fast trim");
+        assert!(fast.metadata().unwrap().len() > 100);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = PathBuf::new();
+    }
 }

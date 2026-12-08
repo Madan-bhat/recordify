@@ -420,7 +420,7 @@ fn write_stbl_video(out: &mut Writer, samples: &[Sample], offsets: &[u64], width
         out.write_u16(1);
         out.write_bytes(&[0; 32]); // compressor name
         out.write_u16(0x0018);
-        out.write_i32(-1);
+        out.write_i16(-1); // VisualSampleEntry pre_defined (must be int16 so avcC stays aligned)
         {
             let avcc_box = out.start_box(b"avcC");
             out.write_bytes(avcc);
