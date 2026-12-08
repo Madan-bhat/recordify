@@ -49,6 +49,9 @@ mod macos {
 pub use macos::{beep, observe_sleep_and_lock, play_sound};
 
 #[cfg(not(target_os = "macos"))]
+use tauri::AppHandle;
+
+#[cfg(not(target_os = "macos"))]
 pub fn beep(_app: &AppHandle) {}
 
 #[cfg(not(target_os = "macos"))]

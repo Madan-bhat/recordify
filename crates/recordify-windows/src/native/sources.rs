@@ -39,8 +39,8 @@ unsafe extern "system" fn enum_monitor(
 ) -> BOOL {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-    // windows 0.58 returns Result for GetMonitorInfoW.
-    if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.is_ok() {
+    // GetMonitorInfoW returns BOOL; GetClientRect returns Result in this windows crate revision.
+    if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.as_bool() {
         let mut displays = DISPLAYS.lock().unwrap();
         let index = displays.len();
         let id = monitor.0 as usize as u32;
