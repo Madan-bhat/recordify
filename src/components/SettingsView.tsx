@@ -1,8 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, AppConfig, CaptureSettings, Permissions, Platform, StatusSnapshot } from "../api";
+import { api, AppConfig, CaptureSettings, Permissions, Platform, StatusSnapshot, YoutubeStatus, errorText } from "../api";
 import { formatBytes } from "../format";
-import { HotkeyRecorder, Row, Segmented, SourcePicker, Toggle } from "./ui";
+import { HotkeyRecorder, Icon, Row, Segmented, SourcePicker, Toggle } from "./ui";
 
 type Update = (change: (c: AppConfig) => AppConfig) => Promise<void>;
 
@@ -48,8 +48,13 @@ export function SettingsView({
 }) {
   const permissions = usePermissions();
   const [platform, setPlatform] = useState<Platform>("macos");
+  const [yt, setYt] = useState<YoutubeStatus | null>(null);
+  const [ytBusy, setYtBusy] = useState(false);
   useEffect(() => {
     api.getPlatform().then(setPlatform).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    api.youtubeStatus().then(setYt).catch(() => setYt(null));
   }, []);
   const capture = (patch: Partial<CaptureSettings>) => updateConfig((c) => ({ ...c, capture: { ...c.capture, ...patch } }));
   const c = config.capture;
@@ -175,6 +180,67 @@ export function SettingsView({
             }
           >
             <HotkeyRecorder value={config.hotkey} onChange={(hotkey) => updateConfig((cfg) => ({ ...cfg, hotkey }))} />
+          </Row>
+        </div>
+      </section>
+
+      <section>
+        <h2>YouTube</h2>
+        <div className="group">
+          <Row
+            title="Google account"
+            detail={
+              !yt?.clientConfigured
+                ? "YouTube upload isn’t included in this build."
+                : yt.connected
+                  ? `Signed in as ${yt.channelTitle ?? "YouTube"}`
+                  : "Sign in once. Recordify will ask Google for permission to upload videos you choose."
+            }
+          >
+            <div className="button-row">
+              {yt?.connected ? (
+                <button
+                  className="secondary"
+                  disabled={ytBusy}
+                  onClick={async () => {
+                    setYtBusy(true);
+                    try {
+                      setYt(await api.youtubeDisconnect());
+                    } finally {
+                      setYtBusy(false);
+                    }
+                  }}
+                >
+                  Sign out
+                </button>
+              ) : (
+                <button
+                  className="secondary"
+                  disabled={ytBusy || !yt?.clientConfigured}
+                  onClick={async () => {
+                    setYtBusy(true);
+                    try {
+                      setYt(await api.youtubeConnect());
+                    } catch (e) {
+                      onError(errorText(e));
+                    } finally {
+                      setYtBusy(false);
+                    }
+                  }}
+                >
+                  <Icon name="youtube" size={16} /> {ytBusy ? "Waiting for Google…" : "Sign in with Google"}
+                </button>
+              )}
+            </div>
+          </Row>
+          <Row
+            title="Open Studio after upload"
+            detail="After uploading, open the video in YouTube Studio so you can finish titles, thumbnails, and cuts there."
+          >
+            <Toggle
+              checked={config.openYoutubeStudioAfterUpload}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, openYoutubeStudioAfterUpload: v }))}
+            />
           </Row>
         </div>
       </section>

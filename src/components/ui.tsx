@@ -25,6 +25,9 @@ const paths: Record<string, ReactNode> = {
   shield: <path d="M12 3.5 19 6v5.5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6l7-2.5Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />,
   pencil: <path d="m14.5 5.5 4 4M4.5 19.5l1-4.5L16 4.5a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5l-4.5 1Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />,
   finder: <path d="M4 5.5h16v13H4v-13Zm5 4v1.5m6-1.5v1.5M8.5 15c2 1.3 5 1.3 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />,
+  youtube: (
+    <path d="M22.5 8.2a2.7 2.7 0 0 0-1.9-1.9C18.9 6 12 6 12 6s-6.9 0-8.6.3A2.7 2.7 0 0 0 1.5 8.2 28 28 0 0 0 1.2 12a28 28 0 0 0 .3 3.8 2.7 2.7 0 0 0 1.9 1.9C5.1 18 12 18 12 18s6.9 0 8.6-.3a2.7 2.7 0 0 0 1.9-1.9 28 28 0 0 0 .3-3.8 28 28 0 0 0-.3-3.8ZM10 14.6V9.4L15.2 12 10 14.6Z" />
+  ),
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {

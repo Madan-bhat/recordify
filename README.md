@@ -2,7 +2,7 @@
 
 A lightweight Medal.tv–style instant-replay app. It lives in the system tray, keeps the last N seconds of your screen
 (and audio) in memory, and saves them as an MP4 when you press a global shortcut (default **⌥⇧S** / **Alt+Shift+S**).
-Clips can be trimmed in a built-in editor. Nothing leaves your machine: no accounts, no network access.
+Clips can be trimmed in a built-in editor. Capture stays local by default; optional YouTube upload uses your own Google OAuth client and can open the video in YouTube Studio for further editing.
 
 | Platform | Capture stack | Status |
 | --- | --- | --- |
@@ -81,6 +81,19 @@ Editor ─► trim Fast (remux) or Precise (re-encode where available)
 | `crates/recordify-platform` | `cfg`-gated re-exports for `src-tauri` |
 | `src-tauri` / `src` | Tray app + React UI |
 | `swift/` | Original Swift app (reference) |
+
+## YouTube upload (optional)
+
+**For users:** Settings → **Sign in with Google** (or Editor → YouTube). Google asks for upload permission. Then pick title/visibility and upload; Recordify can open **YouTube Studio** afterward for polish. Nothing uploads until you confirm.
+
+**For maintainers (one-time Google Cloud setup):**
+
+1. Create a Google Cloud project and enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen (**External**, Testing is fine at first; add yourself as a test user).
+3. Create an OAuth client of type **Desktop app**.
+4. Add repo secrets `RECORDIFY_YOUTUBE_CLIENT_ID` and `RECORDIFY_YOUTUBE_CLIENT_SECRET` so CI release builds bake them in. For local `tauri dev` / `tauri build`, export the same env vars.
+
+Tokens are stored locally as `youtube_tokens.json`. Capture still never leaves the machine until the user uploads.
 
 ## Known limitations
 

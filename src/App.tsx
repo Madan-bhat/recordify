@@ -53,6 +53,7 @@ export default function App() {
           <Editor
             key={editing.path}
             clip={editing}
+            config={config}
             onClose={() => setEditing(null)}
             onChanged={(next) => {
               refreshClips();
@@ -61,6 +62,10 @@ export default function App() {
             onDeleted={() => {
               setEditing(null);
               refreshClips();
+            }}
+            onOpenSettings={() => {
+              setEditing(null);
+              setView("settings");
             }}
             toast={push}
           />

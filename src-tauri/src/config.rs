@@ -17,6 +17,8 @@ pub struct AppConfig {
     pub start_capture_at_launch: bool,
     pub play_sound_on_save: bool,
     pub onboarding_complete: bool,
+    /// Default: open YouTube Studio after a successful upload.
+    pub open_youtube_studio_after_upload: bool,
 }
 
 fn default_save_dir() -> PathBuf {
@@ -54,6 +56,7 @@ impl Default for AppConfig {
             start_capture_at_launch: true,
             play_sound_on_save: true,
             onboarding_complete: false,
+            open_youtube_studio_after_upload: true,
         }
     }
 }

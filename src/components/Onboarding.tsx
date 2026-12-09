@@ -84,7 +84,7 @@ export function Onboarding({
               <Icon name="check" size={16} /> Efficient encoding keeps CPU and memory use low
             </li>
             <li>
-              <Icon name="shield" size={16} /> Everything stays on your computer. No accounts, no cloud
+              <Icon name="shield" size={16} /> Clips stay on your computer. YouTube upload is optional
             </li>
           </ul>
           <div className="step-actions">

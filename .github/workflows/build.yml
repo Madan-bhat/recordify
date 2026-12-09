@@ -88,6 +88,10 @@ jobs:
 
       - name: Build bundles
         shell: bash
+        env:
+          # Baked into the binary so end users only click "Sign in with Google".
+          RECORDIFY_YOUTUBE_CLIENT_ID: ${{ secrets.RECORDIFY_YOUTUBE_CLIENT_ID }}
+          RECORDIFY_YOUTUBE_CLIENT_SECRET: ${{ secrets.RECORDIFY_YOUTUBE_CLIENT_SECRET }}
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi

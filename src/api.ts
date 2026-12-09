@@ -31,6 +31,42 @@ export interface AppConfig {
   startCaptureAtLaunch: boolean;
   playSoundOnSave: boolean;
   onboardingComplete: boolean;
+  openYoutubeStudioAfterUpload: boolean;
+}
+
+export type YoutubePrivacy = "private" | "unlisted" | "public";
+
+export interface YoutubeStatus {
+  clientConfigured: boolean;
+  connected: boolean;
+  channelTitle: string | null;
+  channelId: string | null;
+}
+
+export interface YoutubeUploadRequest {
+  path: string;
+  title: string;
+  description: string;
+  privacy: YoutubePrivacy;
+  tags: string[];
+  openStudio: boolean;
+  trimStart?: number | null;
+  trimEnd?: number | null;
+  trimMode?: TrimMode | null;
+}
+
+export interface YoutubeUploadResult {
+  videoId: string;
+  studioUrl: string;
+  watchUrl: string;
+  uploadedPath: string;
+}
+
+export interface YoutubeUploadProgress {
+  phase: string;
+  bytesSent: number;
+  totalBytes: number;
+  percent: number;
 }
 
 export type Status =
@@ -108,6 +144,12 @@ export const api = {
   openClipsFolder: () => invoke<void>("open_clips_folder"),
   relaunch: () => invoke<void>("relaunch"),
   hideWindow: () => invoke<void>("hide_window"),
+  youtubeStatus: () => invoke<YoutubeStatus>("youtube_status"),
+  youtubeConnect: () => invoke<YoutubeStatus>("youtube_connect"),
+  youtubeDisconnect: () => invoke<YoutubeStatus>("youtube_disconnect"),
+  youtubeUpload: (request: YoutubeUploadRequest) => invoke<YoutubeUploadResult>("youtube_upload", { request }),
+  youtubeOpenStudio: (videoId: string, editor = false) =>
+    invoke<void>("youtube_open_studio", { videoId, editor }),
 };
 
 export const fileUrl = (path: string) =>

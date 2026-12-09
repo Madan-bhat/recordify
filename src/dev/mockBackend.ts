@@ -25,7 +25,10 @@ let config: AppConfig = {
   startCaptureAtLaunch: true,
   playSoundOnSave: true,
   onboardingComplete: !params.has("onboarding"),
+  openYoutubeStudioAfterUpload: true,
 };
+
+let youtubeConnected = false;
 
 let recording = !params.has("idle");
 const startedAt = Date.now() - 12_000;
@@ -109,6 +112,44 @@ mockIPC(
         return true;
       case "plugin:dialog|open":
         return "/Users/you/Desktop/Clips";
+      case "youtube_status":
+        return {
+          clientConfigured: true,
+          connected: youtubeConnected,
+          channelTitle: youtubeConnected ? "Demo Channel" : null,
+          channelId: youtubeConnected ? "UCdemo" : null,
+        };
+      case "youtube_connect":
+        youtubeConnected = true;
+        return {
+          clientConfigured: true,
+          connected: true,
+          channelTitle: "Demo Channel",
+          channelId: "UCdemo",
+        };
+      case "youtube_disconnect":
+        youtubeConnected = false;
+        return {
+          clientConfigured: true,
+          connected: false,
+          channelTitle: null,
+          channelId: null,
+        };
+      case "youtube_upload":
+        return new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                videoId: "dQw4w9WgXcQ",
+                studioUrl: "https://studio.youtube.com/video/dQw4w9WgXcQ/edit",
+                watchUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                uploadedPath: "/__mock/clip.mp4",
+              }),
+            900,
+          ),
+        );
+      case "youtube_open_studio":
+        return;
       default:
         return;
     }

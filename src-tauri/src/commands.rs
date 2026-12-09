@@ -209,3 +209,72 @@ pub fn relaunch(app: AppHandle) {
 pub fn hide_window(app: AppHandle) {
     crate::hide_main_window(&app);
 }
+
+#[tauri::command]
+pub fn youtube_status(app: AppHandle) -> crate::youtube::YoutubeStatus {
+    crate::youtube::status(&app)
+}
+
+#[tauri::command]
+pub async fn youtube_connect(app: AppHandle) -> Result<crate::youtube::YoutubeStatus, String> {
+    let path = crate::youtube::token_path(&app);
+    blocking(move || crate::youtube::connect(&path)).await??;
+    Ok(crate::youtube::status(&app))
+}
+
+#[tauri::command]
+pub fn youtube_disconnect(app: AppHandle) -> crate::youtube::YoutubeStatus {
+    crate::youtube::clear_tokens(&crate::youtube::token_path(&app));
+    crate::youtube::status(&app)
+}
+
+#[tauri::command]
+pub async fn youtube_upload(
+    app: AppHandle,
+    controller: Ctl<'_>,
+    request: crate::youtube::YoutubeUploadRequest,
+) -> Result<crate::youtube::YoutubeUploadResult, String> {
+    let open_studio = request.open_studio;
+    let ctl = controller.inner().clone();
+    let app_for_upload = app.clone();
+    let (video_id, path) = blocking(move || {
+        let path = crate::youtube::resolve_upload_path(&ctl, &request)?;
+        let video_id = crate::youtube::upload_video(
+            &app_for_upload,
+            &path,
+            &request.title,
+            &request.description,
+            request.privacy,
+            &request.tags,
+        )?;
+        Ok::<_, String>((video_id, path))
+    })
+    .await??;
+
+    let studio_url = crate::youtube::studio_edit_url(&video_id);
+    let watch = crate::youtube::watch_url(&video_id);
+    if open_studio {
+        let _ = crate::youtube::open_url(&studio_url);
+    }
+    let _ = app.emit("clips-changed", ());
+    Ok(crate::youtube::YoutubeUploadResult {
+        video_id,
+        studio_url,
+        watch_url: watch,
+        uploaded_path: path.to_string_lossy().into_owned(),
+    })
+}
+
+#[tauri::command]
+pub fn youtube_open_studio(video_id: String, editor: Option<bool>) -> Result<(), String> {
+    let id = video_id.trim();
+    if id.is_empty() {
+        return Err("Missing YouTube video id.".into());
+    }
+    let url = if editor.unwrap_or(false) {
+        crate::youtube::studio_editor_url(id)
+    } else {
+        crate::youtube::studio_edit_url(id)
+    };
+    crate::youtube::open_url(&url)
+}

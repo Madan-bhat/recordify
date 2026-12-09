@@ -6,6 +6,7 @@ mod config;
 mod controller;
 mod system;
 mod tray;
+mod youtube;
 
 use std::sync::Arc;
 
@@ -90,6 +91,11 @@ fn main() {
             commands::open_clips_folder,
             commands::relaunch,
             commands::hide_window,
+            commands::youtube_status,
+            commands::youtube_connect,
+            commands::youtube_disconnect,
+            commands::youtube_upload,
+            commands::youtube_open_studio,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

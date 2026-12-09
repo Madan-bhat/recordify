@@ -1,7 +1,8 @@
 import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, ClipInfo, errorText, fileUrl, Toast, TrimMode } from "../api";
+import { api, AppConfig, ClipInfo, errorText, fileUrl, Toast, TrimMode } from "../api";
 import { formatBytes, formatDuration, formatRelative } from "../format";
 import { Icon, Segmented } from "./ui";
+import { YoutubeUploadSheet } from "./YoutubeUploadSheet";
 
 const MIN_LENGTH = 0.2;
 const FRAME = 1 / 60;
@@ -10,15 +11,19 @@ type Drag = "in" | "out" | "seek" | null;
 
 export function Editor({
   clip,
+  config,
   onClose,
   onChanged,
   onDeleted,
+  onOpenSettings,
   toast,
 }: {
   clip: ClipInfo;
+  config: AppConfig;
   onClose: () => void;
   onChanged: (next: ClipInfo | null) => void;
   onDeleted: () => void;
+  onOpenSettings: () => void;
   toast: (t: Toast) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -32,6 +37,7 @@ export function Editor({
   const [exporting, setExporting] = useState(false);
   const [name, setName] = useState(clip.name);
   const [loadError, setLoadError] = useState(false);
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
   const rangeRef = useRef(range);
   rangeRef.current = range;
 
@@ -195,6 +201,9 @@ export function Editor({
           </div>
         </div>
         <div className="header-actions">
+          <button className="secondary" onClick={() => setYoutubeOpen(true)}>
+            <Icon name="youtube" size={16} /> YouTube
+          </button>
           <button className="secondary" onClick={() => api.revealClip(clip.path)}>
             <Icon name="finder" size={16} /> Show in Finder
           </button>
@@ -203,6 +212,19 @@ export function Editor({
           </button>
         </div>
       </header>
+
+      {youtubeOpen && (
+        <YoutubeUploadSheet
+          clip={clip}
+          config={config}
+          range={range}
+          trimmed={trimmed}
+          trimMode={mode}
+          onClose={() => setYoutubeOpen(false)}
+          onToast={toast}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
 
       <div className="player">
         {loadError ? (
