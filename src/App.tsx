@@ -70,7 +70,7 @@ export default function App() {
             toast={push}
           />
         ) : view === "clips" ? (
-          <ClipsView clips={clips} status={status} onOpen={setEditing} toast={push} />
+          <ClipsView clips={clips} status={status} config={config} onOpen={setEditing} toast={push} />
         ) : (
           <SettingsView
             config={config}

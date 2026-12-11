@@ -19,6 +19,10 @@ pub struct AppConfig {
     pub onboarding_complete: bool,
     /// Default: open YouTube Studio after a successful upload.
     pub open_youtube_studio_after_upload: bool,
+    /// When true and YouTube is connected, each saved clip uploads automatically.
+    pub youtube_auto_upload: bool,
+    /// Privacy used for auto-upload and bulk upload defaults: private | unlisted | public.
+    pub youtube_upload_privacy: String,
 }
 
 fn default_save_dir() -> PathBuf {
@@ -57,6 +61,8 @@ impl Default for AppConfig {
             play_sound_on_save: true,
             onboarding_complete: false,
             open_youtube_studio_after_upload: true,
+            youtube_auto_upload: false,
+            youtube_upload_privacy: "unlisted".to_owned(),
         }
     }
 }
@@ -89,6 +95,11 @@ impl AppConfig {
         if self.hotkey.trim().is_empty() {
             self.hotkey = DEFAULT_HOTKEY.to_owned();
         }
+        let privacy = self.youtube_upload_privacy.trim().to_ascii_lowercase();
+        self.youtube_upload_privacy = match privacy.as_str() {
+            "private" | "public" | "unlisted" => privacy,
+            _ => "unlisted".to_owned(),
+        };
         self
     }
 

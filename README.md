@@ -82,6 +82,17 @@ Editor ─► trim Fast (remux) or Precise (re-encode where available)
 | `src-tauri` / `src` | Tray app + React UI |
 | `swift/` | Original Swift app (reference) |
 
+## Windows code signing
+
+CI builds an NSIS installer for Windows. It is **unsigned** unless you add these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `WINDOWS_CERTIFICATE` | Base64-encoded `.pfx` (`certutil -encode cert.pfx -` / `base64 -i cert.pfx`) |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Export password for that `.pfx` |
+
+Without a real OV/EV code-signing certificate, Windows SmartScreen will warn on download. Signing cannot be faked in CI.
+
 ## YouTube upload (optional)
 
 **For users:** Settings → **Sign in with Google** (or Editor → YouTube). Google asks for upload permission. Then pick title/visibility and upload; Recordify can open **YouTube Studio** afterward for polish. Nothing uploads until you confirm.

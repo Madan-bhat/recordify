@@ -18,6 +18,14 @@ pub enum YoutubePrivacy {
 }
 
 impl YoutubePrivacy {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "private" => Self::Private,
+            "public" => Self::Public,
+            _ => Self::Unlisted,
+        }
+    }
+
     fn as_api(self) -> &'static str {
         match self {
             Self::Private => "private",

@@ -95,6 +95,7 @@ fn main() {
             commands::youtube_connect,
             commands::youtube_disconnect,
             commands::youtube_upload,
+            commands::youtube_upload_many,
             commands::youtube_open_studio,
         ])
         .setup(|app| {

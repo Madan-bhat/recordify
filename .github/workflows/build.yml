@@ -86,16 +86,42 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test -p recordify-linux --locked
 
+      # Optional Authenticode signing. Requires repo secrets:
+      # WINDOWS_CERTIFICATE (base64 .pfx) + WINDOWS_CERTIFICATE_PASSWORD.
+      # Without them the Windows installer builds unsigned (SmartScreen warning is expected).
+      - name: Import Windows code signing certificate
+        id: win_cert
+        if: runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE != ''
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path certificate | Out-Null
+          Set-Content -Path certificate/tempCert.txt -Value $env:WINDOWS_CERTIFICATE
+          certutil -decode certificate/tempCert.txt certificate/certificate.pfx
+          Remove-Item certificate/tempCert.txt
+          $secure = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $imported = Import-PfxCertificate -FilePath certificate/certificate.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          $thumb = $imported.Thumbprint
+          Write-Host "Imported certificate thumbprint $thumb"
+          "thumbprint=$thumb" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Build bundles
         shell: bash
         env:
           # Baked into the binary so end users only click "Sign in with Google".
           RECORDIFY_YOUTUBE_CLIENT_ID: ${{ secrets.RECORDIFY_YOUTUBE_CLIENT_ID }}
           RECORDIFY_YOUTUBE_CLIENT_SECRET: ${{ secrets.RECORDIFY_YOUTUBE_CLIENT_SECRET }}
+          WINDOWS_CERT_THUMBPRINT: ${{ steps.win_cert.outputs.thumbprint }}
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
-          npx tauri build --bundles "${{ matrix.bundles }}" --config "{\"version\":\"$VERSION\"}"
+          CONFIG="{\"version\":\"$VERSION\"}"
+          if [[ -n "${WINDOWS_CERT_THUMBPRINT:-}" ]]; then
+            CONFIG=$(node -e "const t=process.env.WINDOWS_CERT_THUMBPRINT; console.log(JSON.stringify({version:process.argv[1],bundle:{windows:{certificateThumbprint:t,digestAlgorithm:'sha256',timestampUrl:'http://timestamp.digicert.com'}}}))" "$VERSION")
+          fi
+          npx tauri build --bundles "${{ matrix.bundles }}" --config "$CONFIG"
 
       - uses: actions/upload-artifact@v6
         with:

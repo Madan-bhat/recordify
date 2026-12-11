@@ -234,6 +234,31 @@ export function SettingsView({
             </div>
           </Row>
           <Row
+            title="Auto-upload new clips"
+            detail={
+              yt?.connected
+                ? "Every saved clip uploads to YouTube in the background using the privacy below."
+                : "Sign in with Google first. Then new saves can upload automatically."
+            }
+          >
+            <Toggle
+              checked={config.youtubeAutoUpload}
+              disabled={!yt?.connected}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, youtubeAutoUpload: v }))}
+            />
+          </Row>
+          <Row title="Upload privacy" detail="Used for auto-upload and bulk upload from the Clips page.">
+            <Segmented
+              value={config.youtubeUploadPrivacy}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, youtubeUploadPrivacy: v }))}
+              options={[
+                { value: "private", label: "Private" },
+                { value: "unlisted", label: "Unlisted" },
+                { value: "public", label: "Public" },
+              ]}
+            />
+          </Row>
+          <Row
             title="Open Studio after upload"
             detail="After uploading, open the video in YouTube Studio so you can finish titles, thumbnails, and cuts there."
           >

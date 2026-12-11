@@ -266,6 +266,27 @@ pub async fn youtube_upload(
 }
 
 #[tauri::command]
+pub async fn youtube_upload_many(
+    app: AppHandle,
+    controller: Ctl<'_>,
+    paths: Vec<String>,
+    privacy: Option<String>,
+    open_studio: Option<bool>,
+) -> Result<crate::youtube::YoutubeBulkResult, String> {
+    let ctl = controller.inner().clone();
+    let app_for_upload = app.clone();
+    let privacy_owned = privacy.unwrap_or_else(|| ctl.config().youtube_upload_privacy.clone());
+    let privacy = crate::youtube::YoutubePrivacy::parse(&privacy_owned);
+    let open_studio = open_studio.unwrap_or(false);
+    let result = blocking(move || {
+        crate::youtube::upload_many(&app_for_upload, &ctl, &paths, privacy, open_studio)
+    })
+    .await??;
+    let _ = app.emit("clips-changed", ());
+    Ok(result)
+}
+
+#[tauri::command]
 pub fn youtube_open_studio(video_id: String, editor: Option<bool>) -> Result<(), String> {
     let id = video_id.trim();
     if id.is_empty() {

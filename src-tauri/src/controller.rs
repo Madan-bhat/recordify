@@ -324,6 +324,15 @@ impl Controller {
                         this.toast(format!("Saved {name}"), false);
                         tray::flash_saved(&this.app);
                         let _ = this.app.emit("clips-changed", path.to_string_lossy().into_owned());
+                        if config.youtube_auto_upload {
+                            crate::youtube::auto_upload_saved_clip(
+                                &this.app,
+                                &path,
+                                &name,
+                                &config.youtube_upload_privacy,
+                                config.open_youtube_studio_after_upload,
+                            );
+                        }
                     }
                     Err(e) => {
                         system::beep(&this.app);

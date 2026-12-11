@@ -23,6 +23,8 @@ export type CaptureSource =
 
 export type Platform = "macos" | "windows" | "linux";
 
+export type YoutubePrivacy = "private" | "unlisted" | "public";
+
 export interface AppConfig {
   capture: CaptureSettings;
   source: CaptureSource | null;
@@ -32,9 +34,9 @@ export interface AppConfig {
   playSoundOnSave: boolean;
   onboardingComplete: boolean;
   openYoutubeStudioAfterUpload: boolean;
+  youtubeAutoUpload: boolean;
+  youtubeUploadPrivacy: YoutubePrivacy;
 }
-
-export type YoutubePrivacy = "private" | "unlisted" | "public";
 
 export interface YoutubeStatus {
   clientConfigured: boolean;
@@ -60,6 +62,12 @@ export interface YoutubeUploadResult {
   studioUrl: string;
   watchUrl: string;
   uploadedPath: string;
+}
+
+export interface YoutubeBulkResult {
+  uploaded: number;
+  failed: number;
+  items: { path: string; ok: boolean; videoId: string | null; error: string | null }[];
 }
 
 export interface YoutubeUploadProgress {
@@ -148,6 +156,8 @@ export const api = {
   youtubeConnect: () => invoke<YoutubeStatus>("youtube_connect"),
   youtubeDisconnect: () => invoke<YoutubeStatus>("youtube_disconnect"),
   youtubeUpload: (request: YoutubeUploadRequest) => invoke<YoutubeUploadResult>("youtube_upload", { request }),
+  youtubeUploadMany: (paths: string[], privacy?: YoutubePrivacy, openStudio = false) =>
+    invoke<YoutubeBulkResult>("youtube_upload_many", { paths, privacy, openStudio }),
   youtubeOpenStudio: (videoId: string, editor = false) =>
     invoke<void>("youtube_open_studio", { videoId, editor }),
 };

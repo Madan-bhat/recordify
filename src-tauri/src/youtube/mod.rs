@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::clips;
-use crate::controller::Controller;
+use crate::controller::{Controller, Toast};
 
 pub use credentials::is_configured;
 pub use oauth::connect;
@@ -116,4 +116,167 @@ pub fn resolve_upload_path(
 
 pub fn open_url(url: &str) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Background upload after a local save. Skips quietly if YouTube isn't connected.
+pub fn auto_upload_saved_clip(
+    app: &AppHandle,
+    path: &PathBuf,
+    title: &str,
+    privacy: &str,
+    open_studio: bool,
+) {
+    if !status(app).connected {
+        let _ = app.emit(
+            "toast",
+            Toast {
+                text: "Auto-upload is on, but YouTube isn’t signed in.".into(),
+                is_error: true,
+            },
+        );
+        return;
+    }
+    let app = app.clone();
+    let path = path.clone();
+    let title = title
+        .trim_end_matches(".mp4")
+        .trim_end_matches(".MP4")
+        .to_owned();
+    let privacy = YoutubePrivacy::parse(privacy);
+    std::thread::Builder::new()
+        .name("recordify-yt-auto".into())
+        .spawn(move || {
+            let _ = app.emit(
+                "toast",
+                Toast {
+                    text: format!("Uploading “{title}” to YouTube…"),
+                    is_error: false,
+                },
+            );
+            match upload_video(&app, &path, &title, "", privacy, &[]) {
+                Ok(video_id) => {
+                    let studio = studio_edit_url(&video_id);
+                    if open_studio {
+                        let _ = open_url(&studio);
+                    }
+                    let _ = app.emit(
+                        "toast",
+                        Toast {
+                            text: format!("Uploaded “{title}” to YouTube"),
+                            is_error: false,
+                        },
+                    );
+                }
+                Err(e) => {
+                    let _ = app.emit(
+                        "toast",
+                        Toast {
+                            text: e,
+                            is_error: true,
+                        },
+                    );
+                }
+            }
+        })
+        .ok();
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeBulkItemResult {
+    pub path: String,
+    pub ok: bool,
+    pub video_id: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeBulkResult {
+    pub uploaded: u32,
+    pub failed: u32,
+    pub items: Vec<YoutubeBulkItemResult>,
+}
+
+pub fn upload_many(
+    app: &AppHandle,
+    controller: &Controller,
+    paths: &[String],
+    privacy: YoutubePrivacy,
+    open_studio_first: bool,
+) -> Result<YoutubeBulkResult, String> {
+    if paths.is_empty() {
+        return Err("Select at least one clip to upload.".into());
+    }
+    if !status(app).connected {
+        return Err("Sign in with Google in Settings first.".into());
+    }
+    let mut items = Vec::with_capacity(paths.len());
+    let mut uploaded = 0u32;
+    let mut failed = 0u32;
+    let mut first_id: Option<String> = None;
+
+    for (index, raw) in paths.iter().enumerate() {
+        let path = match clips::resolve_in(&controller.clips_dir(), raw) {
+            Ok(p) => p,
+            Err(e) => {
+                failed += 1;
+                items.push(YoutubeBulkItemResult {
+                    path: raw.clone(),
+                    ok: false,
+                    video_id: None,
+                    error: Some(e),
+                });
+                continue;
+            }
+        };
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("Clip {}", index + 1));
+        emit_progress(
+            app,
+            UploadProgress {
+                phase: format!("bulk:{}/{}", index + 1, paths.len()),
+                bytes_sent: 0,
+                total_bytes: 0,
+                percent: (index as f64 / paths.len() as f64) * 100.0,
+            },
+        );
+        match upload_video(app, &path, &title, "", privacy, &[]) {
+            Ok(video_id) => {
+                if first_id.is_none() {
+                    first_id = Some(video_id.clone());
+                }
+                uploaded += 1;
+                items.push(YoutubeBulkItemResult {
+                    path: path.to_string_lossy().into_owned(),
+                    ok: true,
+                    video_id: Some(video_id),
+                    error: None,
+                });
+            }
+            Err(e) => {
+                failed += 1;
+                items.push(YoutubeBulkItemResult {
+                    path: path.to_string_lossy().into_owned(),
+                    ok: false,
+                    video_id: None,
+                    error: Some(e),
+                });
+            }
+        }
+    }
+
+    if open_studio_first {
+        if let Some(id) = first_id {
+            let _ = open_url(&studio_edit_url(&id));
+        }
+    }
+
+    Ok(YoutubeBulkResult {
+        uploaded,
+        failed,
+        items,
+    })
 }

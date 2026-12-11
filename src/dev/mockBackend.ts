@@ -26,6 +26,8 @@ let config: AppConfig = {
   playSoundOnSave: true,
   onboardingComplete: !params.has("onboarding"),
   openYoutubeStudioAfterUpload: true,
+  youtubeAutoUpload: false,
+  youtubeUploadPrivacy: "unlisted",
 };
 
 let youtubeConnected = false;
@@ -148,6 +150,20 @@ mockIPC(
             900,
           ),
         );
+      case "youtube_upload_many": {
+        const paths = (a.paths as string[]) ?? [];
+        return new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                uploaded: paths.length,
+                failed: 0,
+                items: paths.map((path) => ({ path, ok: true, videoId: "dQw4w9WgXcQ", error: null })),
+              }),
+            700,
+          ),
+        );
+      }
       case "youtube_open_studio":
         return;
       default:
