@@ -160,12 +160,18 @@ impl Controller {
     }
 
     fn start_capture(self: &Arc<Self>) {
-        let _guard = self.capture_lock.lock().unwrap();
-        if permissions::screen_recording() != PermissionState::Granted {
-            permissions::request_screen_recording();
-            self.set_status(Status::Error("Screen Recording permission is required.".into()));
-            return;
+        // Take the lock only to claim the start; release before DXGI/encoder work so Stop
+        // can always interrupt a stuck Starting state.
+        {
+            let _guard = self.capture_lock.lock().unwrap();
+            if permissions::screen_recording() != PermissionState::Granted {
+                permissions::request_screen_recording();
+                self.set_status(Status::Error("Screen Recording permission is required.".into()));
+                return;
+            }
+            self.set_status(Status::Starting);
         }
+
         let config = self.config();
         let mut settings = config.capture.clone();
         if settings.capture_microphone {
@@ -180,8 +186,15 @@ impl Controller {
             }
         }
 
-        self.set_status(Status::Starting);
-        match self.engine.start(config.source.as_ref(), &settings) {
+        let result = self.engine.start(config.source.as_ref(), &settings);
+        let _guard = self.capture_lock.lock().unwrap();
+        // A Stop pressed while we were starting wins.
+        if !self.run.lock().unwrap().wants_capture {
+            self.engine.stop();
+            self.set_status(Status::Idle);
+            return;
+        }
+        match result {
             Ok(info) => {
                 {
                     let mut run = self.run.lock().unwrap();
@@ -214,13 +227,14 @@ impl Controller {
 
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
-        let _guard = self.capture_lock.lock().unwrap();
-        self.engine.stop();
         {
             let mut run = self.run.lock().unwrap();
-            run.info = None;
             run.wants_capture = false;
+            run.info = None;
         }
+        // Stop the engine before taking capture_lock so a stuck Starting start can't block Stop.
+        self.engine.stop();
+        let _guard = self.capture_lock.lock().unwrap();
         self.set_status(Status::Idle);
     }
 

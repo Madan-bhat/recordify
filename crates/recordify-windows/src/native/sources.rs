@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use recordify_core::{CaptureError, CaptureSource, SourceList, SourceOption};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
@@ -7,41 +5,46 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
 };
 
-static DISPLAYS: Mutex<Vec<SourceOption>> = Mutex::new(Vec::new());
-static WINDOWS: Mutex<Vec<SourceOption>> = Mutex::new(Vec::new());
-
 pub fn list_sources() -> Result<SourceList, CaptureError> {
-    {
-        let mut displays = DISPLAYS.lock().unwrap();
-        displays.clear();
-        unsafe {
-            let _ = EnumDisplayMonitors(HDC::default(), None, Some(enum_monitor), LPARAM(0));
-        }
-    }
-    {
-        let mut windows_list = WINDOWS.lock().unwrap();
-        windows_list.clear();
-        unsafe {
-            let _ = EnumWindows(Some(enum_window), LPARAM(0));
-        }
-    }
     Ok(SourceList {
-        displays: DISPLAYS.lock().unwrap().clone(),
-        windows: WINDOWS.lock().unwrap().clone(),
+        displays: list_displays()?,
+        windows: list_windows()?,
     })
+}
+
+pub fn list_displays() -> Result<Vec<SourceOption>, CaptureError> {
+    let mut displays = Vec::new();
+    // Pass the Vec through LPARAM — never hold a Mutex across Enum* callbacks (non-reentrant).
+    let ok = unsafe {
+        EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(enum_monitor),
+            LPARAM(&mut displays as *mut Vec<SourceOption> as isize),
+        )
+    };
+    if !ok.as_bool() && displays.is_empty() {
+        return Err(CaptureError::new("Couldn't enumerate displays."));
+    }
+    Ok(displays)
+}
+
+fn list_windows() -> Result<Vec<SourceOption>, CaptureError> {
+    let mut windows_list = Vec::new();
+    let _ = unsafe { EnumWindows(Some(enum_window), LPARAM(&mut windows_list as *mut Vec<SourceOption> as isize)) };
+    Ok(windows_list)
 }
 
 unsafe extern "system" fn enum_monitor(
     monitor: HMONITOR,
     _hdc: HDC,
     _rect: *mut RECT,
-    _lparam: LPARAM,
+    lparam: LPARAM,
 ) -> BOOL {
+    let displays = unsafe { &mut *(lparam.0 as *mut Vec<SourceOption>) };
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-    // GetMonitorInfoW returns BOOL; GetClientRect returns Result in this windows crate revision.
     if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) }.as_bool() {
-        let mut displays = DISPLAYS.lock().unwrap();
         let index = displays.len();
         let id = monitor.0 as usize as u32;
         let name = if index == 0 {
@@ -60,7 +63,8 @@ unsafe extern "system" fn enum_monitor(
     BOOL(1)
 }
 
-unsafe extern "system" fn enum_window(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+unsafe extern "system" fn enum_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let windows_list = unsafe { &mut *(lparam.0 as *mut Vec<SourceOption>) };
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return BOOL(1);
@@ -85,7 +89,7 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _lparam: LPARAM) -> BOOL {
         if pid == std::process::id() {
             return BOOL(1);
         }
-        WINDOWS.lock().unwrap().push(SourceOption {
+        windows_list.push(SourceOption {
             source: CaptureSource::Window {
                 id: hwnd.0 as usize as u32,
                 bundle_id: Some(format!("pid:{pid}")),

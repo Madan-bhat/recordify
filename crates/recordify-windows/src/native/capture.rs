@@ -137,7 +137,8 @@ impl CaptureEngine {
 }
 
 fn resolve_source(source: Option<&CaptureSource>) -> Result<(String, u32), CaptureError> {
-    let list = sources::list_sources()?;
+    // Displays only — avoid EnumWindows during start (can stall if a window is hung).
+    let displays = sources::list_displays()?;
     match source {
         Some(CaptureSource::Window { title, .. }) => {
             // Window duplication via WGC is a follow-up; fall back to primary display.
@@ -145,27 +146,26 @@ fn resolve_source(source: Option<&CaptureSource>) -> Result<(String, u32), Captu
             Ok((format!("{label} (display)"), 0))
         }
         Some(CaptureSource::Display { id }) => {
-            let (index, name) = list
-                .displays
+            let (index, name) = displays
                 .iter()
                 .enumerate()
                 .find(|(_, d)| matches!(&d.source, CaptureSource::Display { id: x } if x == id))
                 .map(|(i, d)| (i as u32, d.name.clone()))
-                .or_else(|| list.displays.first().map(|d| (0, d.name.clone())))
+                .or_else(|| displays.first().map(|d| (0, d.name.clone())))
                 .ok_or_else(|| CaptureError::new("No displays are available to capture."))?;
             Ok((name, index))
         }
         Some(CaptureSource::Portal { .. }) => Err(CaptureError::new("Portal sources aren't used on Windows.")),
         None => {
-            let name = list.displays.first().map(|d| d.name.clone()).unwrap_or_else(|| "Primary Display".into());
+            let name = displays.first().map(|d| d.name.clone()).unwrap_or_else(|| "Primary Display".into());
             Ok((name, 0))
         }
     }
 }
 
 fn display_size(monitor_index: u32) -> Result<(u32, u32), CaptureError> {
-    let list = sources::list_sources()?;
-    if let Some(d) = list.displays.get(monitor_index as usize) {
+    let displays = sources::list_displays()?;
+    if let Some(d) = displays.get(monitor_index as usize) {
         if let Some((w, h)) = parse_wh(&d.detail) {
             return Ok((w, h));
         }

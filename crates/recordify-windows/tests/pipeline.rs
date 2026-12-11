@@ -89,3 +89,10 @@ fn encodes_writes_and_trims_h264_with_audio() {
     // Keep the test from racing the filesystem on slow runners.
     std::thread::sleep(Duration::from_millis(10));
 }
+
+#[test]
+fn lists_displays_without_deadlocking() {
+    // Regression: EnumDisplayMonitors used to re-lock a Mutex held by list_sources.
+    let list = recordify_windows::list_sources().expect("list_sources");
+    assert!(!list.displays.is_empty(), "expected at least one display");
+}
