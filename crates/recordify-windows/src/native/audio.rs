@@ -76,10 +76,10 @@ fn run_capture(
     let silent_flag = AUDCLNT_BUFFERFLAGS_SILENT.0 as u32;
 
     while !stop.load(Ordering::SeqCst) {
-        let mut packet = 0u32;
-        if unsafe { capture.GetNextPacketSize(&mut packet) }.is_err() {
-            break;
-        }
+        let packet = match unsafe { capture.GetNextPacketSize() } {
+            Ok(n) => n,
+            Err(_) => break,
+        };
         if packet == 0 {
             std::thread::sleep(Duration::from_millis(5));
             continue;
