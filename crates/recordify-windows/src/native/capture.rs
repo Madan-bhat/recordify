@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recordify_core::{
-    codes, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan,
-    EncodedFrame, EventHandler, ReplayBuffer,
+    codes, AudioSource, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource,
+    ClipPlan, EncodedFrame, EventHandler, ReplayBuffer,
 };
 use windows::core::Interface;
 use windows::Win32::Foundation::HWND;
@@ -31,8 +31,8 @@ pub fn host_time_now() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-struct Shared {
-    buffer: ReplayBuffer<EncodedFrame>,
+pub(super) struct Shared {
+    pub(super) buffer: ReplayBuffer<EncodedFrame>,
     handler: Option<EventHandler>,
     buffer_seconds: f64,
 }
@@ -89,23 +89,35 @@ impl CaptureEngine {
         let stop = self.stop.clone();
         let fps = settings.frames_per_second.max(1);
 
+        if settings.capture_system_audio {
+            if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::System) {
+                log::warn!("system audio: {e}");
+            }
+        }
+        if settings.capture_microphone {
+            if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::Microphone) {
+                log::warn!("microphone: {e}");
+            }
+        }
+
         running.store(true, Ordering::SeqCst);
         std::thread::Builder::new()
             .name("recordify-capture".into())
             .spawn(move || {
-                if let Err(err) = run_loop(shared.clone(), stop, monitor_index, out_w, out_h, fps, bitrate) {
-                    running.store(false, Ordering::SeqCst);
+                let result = run_loop(shared.clone(), stop.clone(), monitor_index, out_w, out_h, fps, bitrate);
+                stop.store(true, Ordering::SeqCst);
+                running.store(false, Ordering::SeqCst);
+                if let Err(err) = result {
                     if let Some(handler) = shared.lock().unwrap().handler.clone() {
                         handler(CaptureEvent::Stopped(err));
                     }
-                } else {
-                    running.store(false, Ordering::SeqCst);
                 }
             })
             .map_err(|e| CaptureError::new(e.to_string()))?;
 
         std::thread::sleep(Duration::from_millis(50));
         if !self.running.load(Ordering::SeqCst) {
+            self.stop.store(true, Ordering::SeqCst);
             return Err(CaptureError::new("Capture failed to start."));
         }
 

@@ -111,7 +111,7 @@ Tokens are stored locally as `youtube_tokens.json`. Capture still never leaves t
 ## Known limitations
 
 - **macOS** remains the most complete path (hardware encode, AVFoundation trim, lock/sleep observers).
-- **Windows** window capture currently falls back to display duplication; Media Foundation hardware encode is a follow-up to the OpenH264 path.
+- **Windows** window capture currently falls back to display duplication; Media Foundation hardware encode is a follow-up to the OpenH264 path. System audio uses WASAPI loopback (what you hear); mic needs Privacy → Microphone allowed for Recordify.
 - **Linux** uses the portal picker (Wayland cannot list windows like macOS). Live PipeWire frame dequeue still needs per-compositor polish; the portal session and encode/mux pipeline are in place.
 - Builds are unsigned / not notarized unless you add signing secrets to CI.
 - Precise trim on Win/Linux remuxes at keyframes (same as Fast) until a software re-encoder is wired into `recordify-mp4`.

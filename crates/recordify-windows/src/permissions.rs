@@ -11,7 +11,7 @@ pub fn request_screen_recording() -> bool {
 
 #[cfg(windows)]
 pub fn microphone() -> PermissionState {
-    // Best-effort: treat as not determined until a capture attempt; Windows prompts on first WASAPI open.
+    // We don't query the privacy store; treat as not determined until a capture attempt.
     PermissionState::NotDetermined
 }
 
@@ -22,8 +22,8 @@ pub fn microphone() -> PermissionState {
 
 #[cfg(windows)]
 pub fn request_microphone() -> bool {
-    // Opening a capture client triggers the system prompt; we report success optimistically.
-    true
+    // Opening a WASAPI capture client triggers the Windows microphone privacy prompt.
+    crate::probe_microphone()
 }
 
 #[cfg(not(windows))]
