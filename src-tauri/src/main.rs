@@ -51,6 +51,35 @@ pub fn hide_main_window(app: &AppHandle) {
     let _ = app.set_activation_policy(ActivationPolicy::Accessory);
 }
 
+#[cfg(windows)]
+fn show_windows_startup_error(err: &impl std::fmt::Display) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            ty: u32,
+        ) -> i32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let msg = format!(
+        "Recordify failed to start:\n{err}\n\nIf WebView2 is missing, install the Evergreen Runtime from Microsoft, then try again."
+    );
+    let text = wide(&msg);
+    let caption = wide("Recordify");
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10);
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
@@ -105,7 +134,9 @@ fn main() {
             app.manage(controller.clone());
             app.manage(Arc::new(DurationCache::default()));
 
-            tray::build(&handle)?;
+            if let Err(e) = tray::build(&handle) {
+                log::error!("tray setup failed: {e}");
+            }
             controller.register_hotkey();
             controller.allow_media_dir(&controller.clips_dir());
             controller.allow_media_dir(&controller.thumbnails_dir());
@@ -115,6 +146,9 @@ fn main() {
             if config.onboarding_complete {
                 #[cfg(target_os = "macos")]
                 let _ = handle.set_activation_policy(ActivationPolicy::Accessory);
+                // macOS is tray-first; Windows/Linux users expect a window on launch.
+                #[cfg(not(target_os = "macos"))]
+                show_main_window(&handle);
                 if config.start_capture_at_launch {
                     let c = controller.clone();
                     std::thread::spawn(move || c.start());
@@ -131,7 +165,12 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building Recordify");
+        .unwrap_or_else(|e| {
+            log::error!("failed to start Recordify: {e}");
+            #[cfg(windows)]
+            show_windows_startup_error(&e);
+            panic!("error while building Recordify: {e}");
+        });
 
     app.run(|app, event| match event {
         RunEvent::Exit => {

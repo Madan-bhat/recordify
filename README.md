@@ -93,6 +93,8 @@ CI builds an NSIS installer for Windows. It is **unsigned** unless you add these
 
 Without a real OV/EV code-signing certificate, Windows SmartScreen will warn on download. Signing cannot be faked in CI.
 
+**If Windows says it “won’t open”:** on the SmartScreen dialog choose **More info → Run anyway**. After install, look for the red Recordify icon in the system tray (taskbar overflow `^`); left-click opens the window. The installer embeds the WebView2 bootstrapper for machines that don’t already have Edge WebView2.
+
 ## YouTube upload (optional)
 
 **For users:** Settings → **Sign in with Google** (or Editor → YouTube). Google asks for upload permission. Then pick title/visibility and upload; Recordify can open **YouTube Studio** afterward for polish. Nothing uploads until you confirm.

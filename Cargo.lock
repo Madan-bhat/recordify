@@ -3296,7 +3296,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recordify"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -3325,7 +3325,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "libc",
  "serde",
@@ -3333,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-linux"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "log",
  "openh264",
@@ -3345,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-macos"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3369,14 +3369,14 @@ dependencies = [
 
 [[package]]
 name = "recordify-mp4"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "recordify-core",
 ]
 
 [[package]]
 name = "recordify-platform"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "recordify-core",
  "recordify-linux",
@@ -3386,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-windows"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "log",
  "openh264",

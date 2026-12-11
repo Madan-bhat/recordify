@@ -9,3 +9,5 @@ dist/
 public/__mock/
 *.tsbuildinfo
 src-tauri/gen/
+.vercel
+.env*
