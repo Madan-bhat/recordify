@@ -150,6 +150,16 @@ jobs:
         run: |
           shopt -s globstar nullglob
           mapfile -t files < <(find dist -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \))
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
-            --title "Recordify $GITHUB_REF_NAME" \
-            --generate-notes
+          if (( ${#files[@]} == 0 )); then
+            echo "No installer artifacts found under dist/" >&2
+            exit 1
+          fi
+          # Create the release when missing; otherwise attach/replace assets on the existing one
+          # (e.g. release notes were published before CI finished).
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --title "Recordify $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
