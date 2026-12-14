@@ -201,6 +201,10 @@ mockIPC(
         return;
       case "capture_hotkey":
         return "Alt+Shift+S";
+      case "logs_path":
+        return "/tmp/recordify.log";
+      case "open_logs_folder":
+        return;
       default:
         return;
     }

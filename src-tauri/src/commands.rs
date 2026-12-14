@@ -205,6 +205,18 @@ pub fn open_clips_folder(controller: Ctl) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn logs_path() -> String {
+    crate::logging::log_file_path().to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub fn open_logs_folder() -> Result<(), String> {
+    let dir = crate::logging::log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn relaunch(app: AppHandle) {
     app.restart();
 }

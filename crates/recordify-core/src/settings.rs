@@ -35,9 +35,10 @@ impl VideoQuality {
     /// must diverge enough to be obvious on software H.264 (Windows/Linux).
     fn bits_per_pixel(self) -> f64 {
         match self {
-            VideoQuality::Low => 0.10,
-            VideoQuality::Medium => 0.18,
-            VideoQuality::High => 0.32,
+            // Tuned for software H.264 (Windows/Linux OpenH264 caps out ~25 Mbps).
+            VideoQuality::Low => 0.08,
+            VideoQuality::Medium => 0.14,
+            VideoQuality::High => 0.20,
         }
     }
 }

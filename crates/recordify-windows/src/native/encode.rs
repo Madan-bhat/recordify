@@ -1,6 +1,6 @@
 use openh264::encoder::{
-    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, Level, Profile, QpRange,
-    RateControlMode, UsageType,
+    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, QpRange, RateControlMode,
+    UsageType,
 };
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::{OpenH264API, Timestamp};
@@ -19,27 +19,26 @@ impl SoftEncoder {
         let h = height & !1;
         let fps = fps.max(1);
         let api = OpenH264API::from_source();
-        // Replay buffer is not a live call — NonRealTime spends more cycles for sharper screen text.
-        // QP max is the real quality lever; Complexity alone barely changes perceived detail.
-        let (complexity, qp, profile) = match quality {
-            VideoQuality::Low => (Complexity::Low, QpRange::new(22, 40), Profile::Main),
-            VideoQuality::Medium => (Complexity::Medium, QpRange::new(16, 34), Profile::High),
-            VideoQuality::High => (Complexity::High, QpRange::new(10, 26), Profile::High),
+        // Keep ScreenContentRealTime + Bitrate RC — Timestamp/NonRealTime/High-profile combos
+        // return cmResultSuccess failures on encode_at for many resolutions.
+        // Soft OpenH264 also gets unreliable above ~25 Mbps.
+        let (complexity, qp) = match quality {
+            VideoQuality::Low => (Complexity::Low, QpRange::new(18, 42)),
+            VideoQuality::Medium => (Complexity::Medium, QpRange::new(12, 36)),
+            VideoQuality::High => (Complexity::High, QpRange::new(8, 28)),
         };
+        let bitrate = bitrate.clamp(500_000, 25_000_000);
         let config = EncoderConfig::new()
-            .usage_type(UsageType::ScreenContentNonRealTime)
-            .rate_control_mode(RateControlMode::Timestamp)
+            .usage_type(UsageType::ScreenContentRealTime)
+            .rate_control_mode(RateControlMode::Bitrate)
             .skip_frames(false)
             .max_frame_rate(FrameRate::from_hz(fps as f32))
-            .bitrate(BitRate::from_bps(bitrate.max(500_000)))
+            .bitrate(BitRate::from_bps(bitrate))
             .intra_frame_period(IntraFramePeriod::from_num_frames(fps))
             .complexity(complexity)
             .qp(qp)
-            .profile(profile)
-            .level(Level::Level_4_1)
             .adaptive_quantization(false)
-            .background_detection(false)
-            .scene_change_detect(true);
+            .background_detection(false);
         let encoder = Encoder::with_api_config(api, config)
             .map_err(|e| CaptureError::new(format!("Couldn't start the video encoder: {e}")))?;
         Ok(Self { encoder, width: w, height: h, fps })

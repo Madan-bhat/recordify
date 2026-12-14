@@ -6,6 +6,7 @@ mod commands;
 mod config;
 mod controller;
 mod hotkey_capture;
+mod logging;
 mod share;
 mod system;
 mod tray;
@@ -84,7 +85,7 @@ fn show_windows_startup_error(err: &impl std::fmt::Display) {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    logging::init();
 
     let app = tauri::Builder::default()
         // A second launch forwards its arguments here, so `Recordify --save-clip` works from
@@ -121,6 +122,8 @@ fn main() {
             commands::open_privacy_settings,
             commands::reveal_clip,
             commands::open_clips_folder,
+            commands::logs_path,
+            commands::open_logs_folder,
             commands::relaunch,
             commands::hide_window,
             commands::pause_hotkey,

@@ -449,6 +449,23 @@ export function SettingsView({
               </button>
             </div>
           </Row>
+          <Row
+            title="Logs"
+            detail="Share recordify.log (and recordify.log.1 if present) when reporting capture or encode issues."
+          >
+            <button
+              className="secondary"
+              onClick={async () => {
+                try {
+                  await api.openLogsFolder();
+                } catch (e) {
+                  onError(errorText(e));
+                }
+              }}
+            >
+              Open folder
+            </button>
+          </Row>
         </div>
       </section>
 
