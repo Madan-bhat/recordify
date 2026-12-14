@@ -90,9 +90,9 @@ export function ClipsView({
   const bulkUpload = async () => {
     const paths = [...selected];
     if (!paths.length) return;
-    if (paths.length > 6) {
+    if (paths.length > 20) {
       const ok = window.confirm(
-        `Upload ${paths.length} clips to YouTube?\n\nGoogle’s default API quota only covers about 6 uploads per day. Extra clips will fail until tomorrow (or until you raise the quota in Google Cloud).`,
+        `Upload ${paths.length} clips to YouTube?\n\nYour Google Cloud project defaults to about 100 API uploads per day (shared across every channel that uses this app). YouTube also has a separate per-channel daily cap that isn’t published. Extra clips may fail until tomorrow or until you raise quota.`,
       );
       if (!ok) return;
     }

@@ -198,7 +198,7 @@ pub fn map_youtube_error(status: u16, body: &str) -> String {
         return "This Google account needs a YouTube channel before you can upload.".into();
     }
     if body.contains("quotaExceeded") || body.contains("dailyLimitExceeded") {
-        return "YouTube API quota is exhausted for today. Default projects only allow a handful of uploads per day — try again tomorrow, or request a quota increase in Google Cloud.".into();
+        return "YouTube API upload quota is exhausted for today (default is 100 videos.insert calls per Google Cloud project per day). Try again after midnight Pacific Time, or request a quota increase in Google Cloud.".into();
     }
     if body.contains("uploadLimitExceeded") {
         return "This channel has hit YouTube's upload limit for now.".into();
