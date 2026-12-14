@@ -1,4 +1,5 @@
-import { api, isActive, StatusSnapshot } from "../api";
+import { useEffect, useState } from "react";
+import { api, isActive, Platform, StatusSnapshot } from "../api";
 import { Icon, Keycaps } from "./ui";
 
 export type View = "clips" | "settings";
@@ -30,9 +31,14 @@ export function Masthead({
 }) {
   const active = isActive(status.status);
   const canSave = status.stats.bufferedSeconds > 0.5;
+  const [platform, setPlatform] = useState<Platform | null>(null);
+
+  useEffect(() => {
+    api.getPlatform().then(setPlatform).catch(() => setPlatform(null));
+  }, []);
 
   return (
-    <header className="masthead">
+    <header className={`masthead ${platform === "macos" ? "macos" : ""}`}>
       <div className="masthead-inner" data-tauri-drag-region>
         <div className="masthead-brand" data-tauri-drag-region>
           <img src="/logo.svg" alt="" width={22} height={22} />

@@ -100,7 +100,13 @@ button:disabled { opacity: 0.45; pointer-events: none; }
 
 /* App shell */
 .app { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
-.content { flex: 1; overflow-y: auto; min-height: 0; }
+.content {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scroll-padding-bottom: 48px;
+}
 
 .masthead {
   flex: none;
@@ -110,12 +116,16 @@ button:disabled { opacity: 0.45; pointer-events: none; }
 .masthead-inner {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 14px 24px;
+  padding: 10px 24px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
+}
+/* Overlay titlebar: clear macOS traffic lights (red/yellow/green). */
+.masthead.macos .masthead-inner {
+  padding-left: 88px;
 }
 .masthead-brand {
   display: flex;
@@ -174,8 +184,8 @@ kbd {
 }
 
 /* Pages */
-.page { padding: 28px 24px 48px; max-width: 1200px; margin: 0 auto; }
-.page.settings { max-width: 960px; }
+.page { padding: 28px 24px 96px; max-width: 1200px; margin: 0 auto; }
+.page.settings { max-width: 960px; padding-bottom: 120px; }
 .page-header {
   display: flex;
   align-items: flex-end;
@@ -231,8 +241,9 @@ kbd {
 }
 @media (max-width: 640px) {
   .clip-grid { grid-template-columns: 1fr; }
-  .masthead-inner { padding: 12px 16px; }
-  .page { padding: 20px 16px 40px; }
+  .masthead-inner { padding: 10px 16px; }
+  .page { padding: 20px 16px 96px; }
+  .page.settings { padding-bottom: 120px; }
 }
 .clip-item {
   display: flex;
@@ -601,21 +612,39 @@ select {
 }
 .row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
   padding: 16px 0;
   min-height: 56px;
 }
 .row + .row { border-top: 1px solid var(--outline-variant); }
+.row-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
 .row-title { font-weight: 500; font-size: 14px; }
-.row-detail { font-size: 13px; color: var(--on-surface-variant); margin-top: 2px; }
-.row-control { flex: none; display: flex; align-items: center; }
+.row-detail {
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  margin-top: 2px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding-top: 2px;
+}
 .info-line {
   border-top: 1px solid var(--outline-variant);
   padding: 12px 0;
   font-size: 12px;
   color: var(--text-3);
+  line-height: 1.4;
 }
 
 /* Onboarding */
@@ -631,6 +660,9 @@ select {
   justify-content: space-between;
   gap: 16px;
   padding: 16px 32px;
+}
+.onboarding-bar.macos {
+  padding-left: 88px;
 }
 .onboarding-brand {
   display: flex;

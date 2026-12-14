@@ -315,7 +315,7 @@ export function Onboarding({
 
   return (
     <div className="onboarding">
-      <header className="onboarding-bar" data-tauri-drag-region>
+      <header className={`onboarding-bar ${platform === "macos" ? "macos" : ""}`} data-tauri-drag-region>
         <div className="onboarding-brand" data-tauri-drag-region>
           <img src="/logo.svg" alt="" width={20} height={20} />
           <span>Recordify</span>
