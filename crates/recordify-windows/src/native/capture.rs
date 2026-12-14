@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use recordify_core::{
     codes, AudioSource, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource,
-    ClipPlan, EncodedFrame, EventHandler, ReplayBuffer,
+    ClipPlan, EncodedFrame, EventHandler, ReplayBuffer, VideoQuality,
 };
 use windows::core::Interface;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
@@ -19,8 +18,6 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
-
 use super::encode::SoftEncoder;
 use super::sources;
 
@@ -88,6 +85,11 @@ impl CaptureEngine {
         let running = self.running.clone();
         let stop = self.stop.clone();
         let fps = settings.frames_per_second.max(1);
+        let quality = settings.quality;
+        log::info!(
+            "windows capture start {out_w}x{out_h} @{fps}fps {}bps quality={quality:?}",
+            bitrate
+        );
 
         if settings.capture_system_audio {
             if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::System) {
@@ -104,7 +106,16 @@ impl CaptureEngine {
         std::thread::Builder::new()
             .name("recordify-capture".into())
             .spawn(move || {
-                let result = run_loop(shared.clone(), stop.clone(), monitor_index, out_w, out_h, fps, bitrate);
+                let result = run_loop(
+                    shared.clone(),
+                    stop.clone(),
+                    monitor_index,
+                    out_w,
+                    out_h,
+                    fps,
+                    bitrate,
+                    quality,
+                );
                 stop.store(true, Ordering::SeqCst);
                 running.store(false, Ordering::SeqCst);
                 if let Err(err) = result {
@@ -179,13 +190,14 @@ fn display_size(monitor_index: u32) -> Result<(u32, u32), CaptureError> {
     let displays = sources::list_displays()?;
     if let Some(d) = displays.get(monitor_index as usize) {
         if let Some((w, h)) = parse_wh(&d.detail) {
-            return Ok((w, h));
+            return Ok((w.max(2), h.max(2)));
         }
     }
-    // Fallback: query client of desktop window.
-    let mut rect = windows::Win32::Foundation::RECT::default();
-    let _ = unsafe { GetClientRect(HWND::default(), &mut rect) };
-    Ok(((rect.right - rect.left).max(2) as u32, (rect.bottom - rect.top).max(2) as u32))
+    // Never use GetClientRect(null) — that returns 0×0 and collapses output to 2×2.
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(2) as u32;
+    let h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(2) as u32;
+    Ok((w, h))
 }
 
 fn parse_wh(detail: &str) -> Option<(u32, u32)> {
@@ -232,12 +244,14 @@ fn run_loop(
     out_h: u32,
     fps: u32,
     bitrate: u32,
+    quality: VideoQuality,
 ) -> Result<(), CaptureError> {
     let (device, context) = d3d_device()?;
     let mut duplication = duplicate_output(&device, monitor_index)?;
-    let mut encoder = SoftEncoder::new(out_w, out_h, fps, bitrate)?;
+    let mut encoder = SoftEncoder::new(out_w, out_h, fps, bitrate, quality)?;
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
     let mut next_frame = Instant::now();
+    let mut last_bgra: Option<Vec<u8>> = None;
 
     while !stop.load(Ordering::SeqCst) {
         let now = Instant::now();
@@ -249,9 +263,9 @@ fn run_loop(
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
         let result = unsafe { duplication.AcquireNextFrame(16, &mut frame_info, &mut resource) };
-        match result {
-            Ok(()) => {}
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+        let got_new = match result {
+            Ok(()) => true,
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => false,
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
                 duplication = duplicate_output(&device, monitor_index)?;
                 continue;
@@ -259,44 +273,50 @@ fn run_loop(
             Err(e) => {
                 return Err(CaptureError::with_code(codes::SYSTEM_STOPPED, format!("Display capture stopped: {e}")));
             }
+        };
+
+        if got_new {
+            let Some(resource) = resource else { continue };
+            let texture: ID3D11Texture2D = resource.cast().map_err(|e| CaptureError::new(e.to_string()))?;
+            let mut desc = Default::default();
+            unsafe { texture.GetDesc(&mut desc) };
+            desc.BindFlags = 0;
+            desc.MiscFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            desc.Usage = D3D11_USAGE_STAGING;
+
+            let mut staging = None;
+            unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging)) }
+                .map_err(|e| CaptureError::new(e.to_string()))?;
+            let staging = staging.unwrap();
+            unsafe { context.CopyResource(&staging, &texture) };
+
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
+                .map_err(|e| CaptureError::new(e.to_string()))?;
+
+            let stride = mapped.RowPitch as usize;
+            let height = desc.Height as usize;
+            let slice = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
+            let src_w = desc.Width as usize;
+            last_bgra = Some(super::encode::scale_bgra(
+                slice,
+                src_w,
+                height,
+                stride,
+                out_w as usize,
+                out_h as usize,
+            ));
+            unsafe { context.Unmap(&staging, 0) };
+            let _ = unsafe { duplication.ReleaseFrame() };
+        } else if last_bgra.is_none() {
+            // No frame yet — wait for the first desktop update.
+            continue;
         }
 
-        let Some(resource) = resource else { continue };
-        let texture: ID3D11Texture2D = resource.cast().map_err(|e| CaptureError::new(e.to_string()))?;
-        let mut desc = Default::default();
-        unsafe { texture.GetDesc(&mut desc) };
-        desc.BindFlags = 0;
-        desc.MiscFlags = 0;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-        desc.Usage = D3D11_USAGE_STAGING;
-
-        let mut staging = None;
-        unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging)) }
-            .map_err(|e| CaptureError::new(e.to_string()))?;
-        let staging = staging.unwrap();
-        unsafe { context.CopyResource(&staging, &texture) };
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
-            .map_err(|e| CaptureError::new(e.to_string()))?;
-
-        let stride = mapped.RowPitch as usize;
-        let height = desc.Height as usize;
-        let slice = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
-        let src_w = desc.Width as usize;
-        let copy_w = (out_w as usize).min(src_w);
-        let copy_h = (out_h as usize).min(height);
-        let mut bgra = vec![0u8; out_w as usize * out_h as usize * 4];
-        for y in 0..copy_h {
-            let src = &slice[y * stride..y * stride + copy_w * 4];
-            let dst = &mut bgra[y * out_w as usize * 4..y * out_w as usize * 4 + copy_w * 4];
-            dst.copy_from_slice(src);
-        }
-        unsafe { context.Unmap(&staging, 0) };
-        let _ = unsafe { duplication.ReleaseFrame() };
-
+        let Some(bgra) = last_bgra.as_ref() else { continue };
         let pts = host_time_now();
-        if let Some(frame) = encoder.encode_bgra(&bgra, out_w as usize * 4, pts)? {
+        if let Some(frame) = encoder.encode_bgra(bgra, out_w as usize * 4, pts)? {
             let bytes = frame.byte_count();
             let key = frame.keyframe;
             shared.lock().unwrap().buffer.push_video(frame, pts, key, bytes);

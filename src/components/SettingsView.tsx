@@ -118,13 +118,24 @@ export function SettingsView({
               onChange={(v) => capture({ quality: v })}
             />
           </Row>
-          <Row title="Codec" detail="HEVC makes smaller files; H.264 plays everywhere.">
+          <Row
+            title="Codec"
+            detail={
+              platform === "windows" || platform === "linux"
+                ? "H.264 software encode on this platform."
+                : "HEVC makes smaller files; H.264 plays everywhere."
+            }
+          >
             <Segmented
-              value={c.codec}
-              options={[
-                { value: "h264", label: "H.264" },
-                { value: "hevc", label: "HEVC" },
-              ]}
+              value={platform === "macos" ? c.codec : "h264"}
+              options={
+                platform === "macos"
+                  ? [
+                      { value: "h264", label: "H.264" },
+                      { value: "hevc", label: "HEVC" },
+                    ]
+                  : [{ value: "h264", label: "H.264" }]
+              }
               onChange={(v) => capture({ codec: v })}
             />
           </Row>

@@ -87,12 +87,13 @@ impl CaptureEngine {
         let running = self.running.clone();
         let stop = self.stop.clone();
         let fps = settings.frames_per_second.max(1);
+        let quality = settings.quality;
 
         running.store(true, Ordering::SeqCst);
         std::thread::Builder::new()
             .name("recordify-linux-capture".into())
             .spawn(move || {
-                if let Err(err) = run_placeholder(shared.clone(), stop, out_w, out_h, fps, bitrate) {
+                if let Err(err) = run_placeholder(shared.clone(), stop, out_w, out_h, fps, bitrate, quality) {
                     running.store(false, Ordering::SeqCst);
                     if let Some(handler) = shared.lock().unwrap().handler.clone() {
                         handler(CaptureEvent::Stopped(err));
@@ -137,8 +138,9 @@ fn run_placeholder(
     height: u32,
     fps: u32,
     bitrate: u32,
+    quality: recordify_core::VideoQuality,
 ) -> Result<(), CaptureError> {
-    let mut encoder = SoftEncoder::new(width, height, fps, bitrate)?;
+    let mut encoder = SoftEncoder::new(width, height, fps, bitrate, quality)?;
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
     let mut next = Instant::now();
     let stride = width as usize * 4;
