@@ -54,5 +54,7 @@ export function hotkeyFromEvent(e: KeyboardEvent): string | null {
   if (e.shiftKey) mods.push("Shift");
   const isFunctionKey = /^F\d{1,2}$/.test(e.code);
   if (mods.length === 0 && !isFunctionKey) return null;
-  return [...mods, e.code].join("+");
+  // Prefer `S` over `KeyS` — matches global-shortcut / RegisterHotKey forms.
+  const key = e.code.replace(/^Key([A-Z])$/, "$1").replace(/^Digit([0-9])$/, "$1");
+  return [...mods, key].join("+");
 }

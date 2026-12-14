@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
-import { api, CaptureSource, SourceList, SourceOption } from "../api";
+import { api, CaptureSource, Platform, SourceList, SourceOption } from "../api";
 import { hotkeyFromEvent, hotkeyParts } from "../format";
 
 const paths: Record<string, ReactNode> = {
@@ -97,26 +97,72 @@ export function Keycaps({ hotkey }: { hotkey: string }) {
 
 export function HotkeyRecorder({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [recording, setRecording] = useState(false);
+  const [platform, setPlatform] = useState<Platform | null>(null);
+
   useEffect(() => {
-    if (!recording) return;
+    api.getPlatform().then(setPlatform).catch(() => setPlatform(null));
+  }, []);
+
+  useEffect(() => {
+    if (!recording || platform === null) return;
+    let cancelled = false;
+    const assigned = { current: false };
+    const finish = (hotkey: string | null) => {
+      if (cancelled) return;
+      if (hotkey) {
+        assigned.current = true;
+        onChange(hotkey); // setConfig re-registers the new shortcut
+      }
+      setRecording(false);
+    };
+
+    void api.pauseHotkey().catch(() => {});
+
+    // Windows: native poll — WebView2 eats many Ctrl+Shift+* chords before keydown fires.
+    if (platform === "windows") {
+      void api
+        .captureHotkey()
+        .then((hotkey) => finish(hotkey))
+        .catch(() => finish(null));
+      return () => {
+        cancelled = true;
+        void api.cancelHotkeyCapture().catch(() => {});
+        if (!assigned.current) void api.resumeHotkey().catch(() => {});
+      };
+    }
+
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.code === "Escape" && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
-        setRecording(false);
+        finish(null);
         return;
       }
       const hotkey = hotkeyFromEvent(e);
-      if (hotkey) {
-        setRecording(false);
-        onChange(hotkey);
-      }
+      if (hotkey) finish(hotkey);
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording, onChange]);
+    window.addEventListener("keyup", onKey, true);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      if (!assigned.current) void api.resumeHotkey().catch(() => {});
+    };
+  }, [recording, onChange, platform]);
+
   return (
-    <button className={`hotkey-recorder ${recording ? "recording" : ""}`} onClick={() => setRecording(!recording)}>
+    <button
+      className={`hotkey-recorder ${recording ? "recording" : ""}`}
+      onClick={() => {
+        if (recording) {
+          void api.cancelHotkeyCapture().catch(() => {});
+          setRecording(false);
+        } else {
+          setRecording(true);
+        }
+      }}
+    >
       {recording ? <span className="muted">Press a shortcut… (Esc to cancel)</span> : <Keycaps hotkey={value} />}
     </button>
   );

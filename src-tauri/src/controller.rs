@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::config::AppConfig;
+use crate::config::{normalize_hotkey, AppConfig};
 use crate::{system, tray};
 
 const MAX_RETRIES: u32 = 3;
@@ -319,6 +319,7 @@ impl Controller {
                 self.set_status(Status::Waiting("The captured window is closed or hidden.".into()))
             }
             CaptureEvent::SourceActive => self.set_status(Status::Recording),
+            CaptureEvent::Warning(message) => self.toast(message, true),
         }
     }
 
@@ -437,10 +438,17 @@ impl Controller {
         Ok(new)
     }
 
+    pub fn pause_hotkey(&self) {
+        let shortcuts = self.app.global_shortcut();
+        let _ = shortcuts.unregister_all();
+        self.hotkey_registered.store(false, Ordering::SeqCst);
+        let _ = self.app.emit("status-changed", ());
+    }
+
     pub fn register_hotkey(self: &Arc<Self>) {
         let shortcuts = self.app.global_shortcut();
         let _ = shortcuts.unregister_all();
-        let hotkey = self.config().hotkey;
+        let hotkey = normalize_hotkey(&self.config().hotkey);
         let weak = Arc::downgrade(self);
         let result = shortcuts.on_shortcut(hotkey.as_str(), move |_app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {

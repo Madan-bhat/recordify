@@ -6,6 +6,34 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_HOTKEY: &str = "Alt+Shift+S";
 
+/// Normalize UI/`KeyboardEvent.code` forms (`Ctrl+Shift+KeyS`) to global-shortcut form (`Ctrl+Shift+S`).
+pub fn normalize_hotkey(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| {
+            let p = part.trim();
+            if let Some(rest) = p.strip_prefix("Key").filter(|r| r.len() == 1) {
+                return rest.to_ascii_uppercase();
+            }
+            if let Some(rest) = p.strip_prefix("Digit").filter(|r| r.len() == 1 && r.chars().all(|c| c.is_ascii_digit())) {
+                return rest.to_owned();
+            }
+            match p.to_ascii_lowercase().as_str() {
+                "cmd" | "command" | "super" | "meta" => "Cmd".into(),
+                "ctrl" | "control" => "Ctrl".into(),
+                "alt" | "option" => "Alt".into(),
+                "shift" => "Shift".into(),
+                "space" | "spacebar" => "Space".into(),
+                other if other.starts_with('f') && other[1..].chars().all(|c| c.is_ascii_digit()) => {
+                    format!("F{}", &other[1..])
+                }
+                _ => p.to_owned(),
+            }
+        })
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
@@ -35,6 +63,13 @@ pub struct AppConfig {
     pub overlay_size_percent: u32,
     /// Center-crop capture to 9:16 (Shorts). Fully applied on Windows; macOS uses matching output size.
     pub vertical_shorts_capture: bool,
+    /// UI theme: `light` | `dark` | `system`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_theme() -> String {
+    "system".into()
 }
 
 fn default_save_dir() -> PathBuf {
@@ -81,6 +116,7 @@ impl Default for AppConfig {
             overlay_avatar_path: None,
             overlay_size_percent: 18,
             vertical_shorts_capture: false,
+            theme: default_theme(),
         }
     }
 }
@@ -112,6 +148,8 @@ impl AppConfig {
         c.max_height = c.max_height.map(|h| h.clamp(360, 4320));
         if self.hotkey.trim().is_empty() {
             self.hotkey = DEFAULT_HOTKEY.to_owned();
+        } else {
+            self.hotkey = normalize_hotkey(&self.hotkey);
         }
         let privacy = self.youtube_upload_privacy.trim().to_ascii_lowercase();
         self.youtube_upload_privacy = match privacy.as_str() {
@@ -124,6 +162,11 @@ impl AppConfig {
             _ => "auto".to_owned(),
         };
         self.overlay_size_percent = self.overlay_size_percent.clamp(8, 40);
+        let theme = self.theme.trim().to_ascii_lowercase();
+        self.theme = match theme.as_str() {
+            "light" | "dark" | "system" => theme,
+            _ => default_theme(),
+        };
         if let Some(path) = &self.overlay_avatar_path {
             if path.as_os_str().is_empty() || !path.exists() {
                 self.overlay_avatar_path = None;

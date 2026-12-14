@@ -30,12 +30,14 @@ pub enum VideoQuality {
 }
 
 impl VideoQuality {
-    /// Average bits per pixel per frame, tuned for H.264. HEVC gets roughly a third less.
+    /// Average bits per pixel per frame for screen capture.
+    /// Higher than camera-oriented defaults — UI text/edges need more bits, and Low/High
+    /// must diverge enough to be obvious on software H.264 (Windows/Linux).
     fn bits_per_pixel(self) -> f64 {
         match self {
-            VideoQuality::Low => 0.05,
-            VideoQuality::Medium => 0.08,
-            VideoQuality::High => 0.12,
+            VideoQuality::Low => 0.10,
+            VideoQuality::Medium => 0.18,
+            VideoQuality::High => 0.32,
         }
     }
 }
@@ -169,6 +171,34 @@ mod tests {
         let s = CaptureSettings::default();
         assert_eq!(s.bitrate(16, 16), 2_000_000);
         assert_eq!(s.bitrate(8000, 8000), 50_000_000);
+    }
+
+    #[test]
+    fn quality_spreads_bitrate_at_1080p60() {
+        let base = CaptureSettings {
+            frames_per_second: 60,
+            max_height: Some(1080),
+            ..Default::default()
+        };
+        let (w, h) = (1920u32, 1080u32);
+        let low = CaptureSettings {
+            quality: VideoQuality::Low,
+            ..base.clone()
+        }
+        .bitrate(w, h);
+        let medium = CaptureSettings {
+            quality: VideoQuality::Medium,
+            ..base.clone()
+        }
+        .bitrate(w, h);
+        let high = CaptureSettings {
+            quality: VideoQuality::High,
+            ..base
+        }
+        .bitrate(w, h);
+        assert!(low < medium && medium < high, "{low} < {medium} < {high}");
+        // High should be clearly above Low (screen bpp spread), not a tiny bump.
+        assert!(high >= low * 2, "high {high} should be ≥ 2× low {low}");
     }
 
     #[test]

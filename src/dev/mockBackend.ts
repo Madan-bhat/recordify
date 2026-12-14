@@ -34,6 +34,7 @@ let config: AppConfig = {
   overlayAvatarPath: null,
   overlaySizePercent: 18,
   verticalShortsCapture: false,
+  theme: "system",
 };
 
 let youtubeConnected = false;
@@ -194,6 +195,12 @@ mockIPC(
         return "Demo clip · Mar 14, 2026 3:22 PM";
       case "share_clip":
         return { target: a.target, message: "Shared (mock)", url: null };
+      case "pause_hotkey":
+      case "resume_hotkey":
+      case "cancel_hotkey_capture":
+        return;
+      case "capture_hotkey":
+        return "Alt+Shift+S";
       default:
         return;
     }

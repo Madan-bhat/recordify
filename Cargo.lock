@@ -2427,10 +2427,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
+name = "num-integer"
+version = "0.1.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "num-traits"
@@ -3136,6 +3154,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
+name = "primal-check"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc0d895b311e3af9902528fbb8f928688abbd95872819320517cc24ca6b2bd08"
+dependencies = [
+ "num-integer",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3315,7 +3342,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recordify"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -3340,11 +3367,12 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tiny_http",
  "url",
+ "windows 0.58.0",
 ]
 
 [[package]]
 name = "recordify-core"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "libc",
  "serde",
@@ -3352,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-linux"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "log",
  "openh264",
@@ -3364,7 +3392,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-macos"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3388,14 +3416,15 @@ dependencies = [
 
 [[package]]
 name = "recordify-mp4"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "recordify-core",
+ "soundkit-aac-lc",
 ]
 
 [[package]]
 name = "recordify-platform"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "recordify-core",
  "recordify-linux",
@@ -3405,7 +3434,7 @@ dependencies = [
 
 [[package]]
 name = "recordify-windows"
-version = "0.2.9"
+version = "0.2.11"
 dependencies = [
  "image",
  "log",
@@ -3614,6 +3643,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
+]
+
+[[package]]
+name = "rustfft"
+version = "6.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21db5f9893e91f41798c88680037dba611ca6674703c1a18601b01a72c8adb89"
+dependencies = [
+ "num-complex",
+ "num-integer",
+ "num-traits",
+ "primal-check",
+ "strength_reduce",
+ "transpose",
 ]
 
 [[package]]
@@ -4036,6 +4079,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "soundkit-aac-lc"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da277d3e62bd9c835d9396da41e9503ec06640bbd1d9173a9f7fdc4b47190233"
+dependencies = [
+ "rustfft",
+]
+
+[[package]]
 name = "soup3"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4072,6 +4124,12 @@ name = "static_vcruntime"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+
+[[package]]
+name = "strength_reduce"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
 
 [[package]]
 name = "string_cache"
@@ -4849,6 +4907,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "transpose"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad61aed86bc3faea4300c7aee358b4c6d0c8d6ccc36524c96e4c92ccf26e77e"
+dependencies = [
+ "num-integer",
+ "strength_reduce",
 ]
 
 [[package]]

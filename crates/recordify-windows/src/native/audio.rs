@@ -32,11 +32,22 @@ pub fn spawn(
         AudioSource::System => "recordify-audio-system",
         AudioSource::Microphone => "recordify-audio-mic",
     };
+    let label = match source {
+        AudioSource::System => "System audio",
+        AudioSource::Microphone => "Microphone",
+    };
     std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
-            if let Err(e) = run_capture(shared, stop, source) {
+            if let Err(e) = run_capture(shared.clone(), stop, source) {
                 log::warn!("{name}: {e}");
+                if let Ok(guard) = shared.lock() {
+                    if let Some(handler) = guard.handler.clone() {
+                        handler(recordify_core::CaptureEvent::Warning(format!(
+                            "{label} couldn't start: {e}"
+                        )));
+                    }
+                }
             }
         })
         .map_err(|e| CaptureError::new(format!("Couldn't start audio capture: {e}")))?;
@@ -129,36 +140,46 @@ fn open_client(loopback: bool) -> Result<(IAudioClient, IMMDevice, *mut WAVEFORM
             format!("No microphone found: {e}")
         })
     })?;
-    let client: IAudioClient = unsafe { device.Activate::<IAudioClient>(CLSCTX_ALL, None) }
-        .map_err(|e| CaptureError::new(format!("Couldn't activate audio device: {e}")))?;
-
-    let format = unsafe { client.GetMixFormat() }
-        .map_err(|e| CaptureError::new(format!("Couldn't read mix format: {e}")))?;
-
-    let flags = if loopback {
-        AUDCLNT_STREAMFLAGS_LOOPBACK
-    } else {
-        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
-    };
 
     // ~100ms buffer in 100-nanosecond units.
     let buffer_duration = NS100_PER_SEC / 10;
-    let init = unsafe {
-        client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            flags,
-            buffer_duration,
-            0,
-            format,
-            None,
-        )
+    let convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+
+    // Prefer mix-format conversion; some Windows builds reject LOOPBACK|AUTOCONVERT — fall back.
+    let flag_sets: &[u32] = if loopback {
+        &[AUDCLNT_STREAMFLAGS_LOOPBACK | convert, AUDCLNT_STREAMFLAGS_LOOPBACK]
+    } else {
+        &[convert]
     };
-    if let Err(e) = init {
-        free_format(format);
-        return Err(CaptureError::new(format!("Couldn't initialize audio capture: {e}")));
+
+    let mut last_err = String::new();
+    for &flags in flag_sets {
+        let client: IAudioClient = unsafe { device.Activate::<IAudioClient>(CLSCTX_ALL, None) }
+            .map_err(|e| CaptureError::new(format!("Couldn't activate audio device: {e}")))?;
+        let format = unsafe { client.GetMixFormat() }
+            .map_err(|e| CaptureError::new(format!("Couldn't read mix format: {e}")))?;
+        let init = unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                flags,
+                buffer_duration,
+                0,
+                format,
+                None,
+            )
+        };
+        match init {
+            Ok(()) => return Ok((client, device, format)),
+            Err(e) => {
+                last_err = e.to_string();
+                free_format(format);
+            }
+        }
     }
 
-    Ok((client, device, format))
+    Err(CaptureError::new(format!(
+        "Couldn't initialize audio capture: {last_err}"
+    )))
 }
 
 fn free_format(format: *mut WAVEFORMATEX) {

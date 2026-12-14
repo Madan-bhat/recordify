@@ -10,11 +10,11 @@ use crate::h264::{avcc_nals, build_avcc, find_sps_pps, nal_type, to_avcc};
 const VIDEO_TIMESCALE: u32 = 90_000;
 const AUDIO_TIMESCALE: u32 = SAMPLE_RATE as u32;
 
-struct Sample {
-    data: Vec<u8>,
-    duration: u32,
-    cts: i32,
-    keyframe: bool,
+pub(crate) struct Sample {
+    pub(crate) data: Vec<u8>,
+    pub(crate) duration: u32,
+    pub(crate) cts: i32,
+    pub(crate) keyframe: bool,
 }
 
 fn secs_to_ticks(secs: f64, timescale: u32) -> u64 {
@@ -78,7 +78,9 @@ fn write_clip_bytes(plan: &ClipPlan<EncodedFrame>) -> Result<Vec<u8>, CaptureErr
     }
 
     let mixed = mix(&plan.audio, plan.start, plan.end, 480);
-    let audio_samples = pcm_samples(&mixed);
+    let aac = crate::aac::encode_aac(&mixed)?;
+    let audio_samples = aac.samples;
+    let audio_asc = aac.audio_specific_config;
 
     let mut mdat = Writer::new();
     let mdat_header = mdat.start_box(b"mdat");
@@ -96,7 +98,7 @@ fn write_clip_bytes(plan: &ClipPlan<EncodedFrame>) -> Result<Vec<u8>, CaptureErr
     let mdat_bytes = mdat.into_bytes();
 
     let video_duration: u64 = video_samples.iter().map(|s| u64::from(s.duration)).sum();
-    let audio_duration: u64 = audio_samples.iter().map(|s| u64::from(s.duration)).sum();
+    let audio_duration = aac.duration_samples;
     let movie_timescale = VIDEO_TIMESCALE;
     let movie_duration = video_duration;
 
@@ -150,7 +152,7 @@ fn write_clip_bytes(plan: &ClipPlan<EncodedFrame>) -> Result<Vec<u8>, CaptureErr
     );
 
     if !audio_samples.is_empty() {
-        write_audio_track(&mut out, &audio_samples, &audio_offsets, audio_duration);
+        write_audio_track(&mut out, &audio_samples, &audio_offsets, audio_duration, &audio_asc);
     }
     out.finish_box(moov);
 
@@ -206,37 +208,12 @@ fn write_clip_bytes(plan: &ClipPlan<EncodedFrame>) -> Result<Vec<u8>, CaptureErr
     );
     if !audio_samples.is_empty() {
         let audio_abs: Vec<u64> = audio_offsets.iter().map(|o| mdat_data_start + (*o - 8)).collect();
-        write_audio_track(&mut fixed, &audio_samples, &audio_abs, audio_duration);
+        write_audio_track(&mut fixed, &audio_samples, &audio_abs, audio_duration, &audio_asc);
     }
     fixed.finish_box(moov2);
     fixed.write_bytes(&mdat_bytes);
 
-    let _ = AUDIO_BITRATE; // documented parity with macOS AAC bitrate when we add AAC later
     Ok(fixed.into_bytes())
-}
-
-fn pcm_samples(pcm: &[f32]) -> Vec<Sample> {
-    // Pack stereo interleaved f32 LE in ~100 ms chunks.
-    const FRAMES: usize = SAMPLE_RATE as usize / 10;
-    let mut samples = Vec::new();
-    let mut i = 0;
-    let frame_samples = CHANNELS;
-    while i + frame_samples <= pcm.len() {
-        let frames = ((pcm.len() - i) / frame_samples).min(FRAMES);
-        let end = i + frames * frame_samples;
-        let mut bytes = Vec::with_capacity((end - i) * 4);
-        for &s in &pcm[i..end] {
-            bytes.extend_from_slice(&s.to_le_bytes());
-        }
-        samples.push(Sample {
-            data: bytes,
-            duration: frames as u32,
-            cts: 0,
-            keyframe: true,
-        });
-        i = end;
-    }
-    samples
 }
 
 fn write_video_track(
@@ -330,7 +307,13 @@ fn write_video_track(
     out.finish_box(trak);
 }
 
-fn write_audio_track(out: &mut Writer, samples: &[Sample], offsets: &[u64], duration: u64) {
+fn write_audio_track(
+    out: &mut Writer,
+    samples: &[Sample],
+    offsets: &[u64],
+    duration: u64,
+    asc: &[u8; 2],
+) {
     let trak = out.start_box(b"trak");
     {
         let tkhd = out.full_box(b"tkhd", 0, 0x3);
@@ -383,7 +366,7 @@ fn write_audio_track(out: &mut Writer, samples: &[Sample], offsets: &[u64], dura
         out.finish_box(smhd);
     }
     write_dinf(out);
-    write_stbl_audio(out, samples, offsets);
+    write_stbl_audio(out, samples, offsets, asc);
     out.finish_box(minf);
     out.finish_box(mdia);
     out.finish_box(trak);
@@ -439,24 +422,24 @@ fn write_stbl_video(out: &mut Writer, samples: &[Sample], offsets: &[u64], width
     out.finish_box(stbl);
 }
 
-fn write_stbl_audio(out: &mut Writer, samples: &[Sample], offsets: &[u64]) {
+fn write_stbl_audio(out: &mut Writer, samples: &[Sample], offsets: &[u64], asc: &[u8; 2]) {
     let stbl = out.start_box(b"stbl");
     {
         let stsd = out.full_box(b"stsd", 0, 0);
         out.write_u32(1);
-        // QuickTime float PCM
-        let fl32 = out.start_box(b"fl32");
+        let mp4a = out.start_box(b"mp4a");
         out.write_bytes(&[0; 6]);
-        out.write_u16(1);
-        out.write_u16(0);
-        out.write_u16(0);
-        out.write_u32(0);
+        out.write_u16(1); // data reference
+        out.write_u16(0); // version
+        out.write_u16(0); // revision
+        out.write_u32(0); // vendor
         out.write_u16(CHANNELS as u16);
-        out.write_u16(32);
-        out.write_u16(0);
-        out.write_u16(0);
+        out.write_u16(16); // sample size
+        out.write_u16(0); // compression id
+        out.write_u16(0); // packet size
         out.write_u32((SAMPLE_RATE as u32) << 16);
-        out.finish_box(fl32);
+        crate::aac::write_esds(out, asc, AUDIO_BITRATE);
+        out.finish_box(mp4a);
         out.finish_box(stsd);
     }
     write_stts(out, samples);

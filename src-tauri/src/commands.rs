@@ -215,6 +215,29 @@ pub fn hide_window(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn pause_hotkey(controller: Ctl) {
+    controller.pause_hotkey();
+}
+
+#[tauri::command]
+pub fn resume_hotkey(controller: Ctl<'_>) {
+    controller.register_hotkey();
+}
+
+/// Native shortcut capture (Windows). Caller should `pause_hotkey` first and `resume_hotkey`
+/// (or `set_config`) when finished — this only waits for the chord.
+#[tauri::command]
+pub async fn capture_hotkey() -> Result<String, String> {
+    let hotkey = blocking(|| crate::hotkey_capture::capture_blocking(std::time::Duration::from_secs(30))).await??;
+    Ok(crate::config::normalize_hotkey(&hotkey))
+}
+
+#[tauri::command]
+pub fn cancel_hotkey_capture() {
+    crate::hotkey_capture::cancel();
+}
+
+#[tauri::command]
 pub fn youtube_status(app: AppHandle) -> crate::youtube::YoutubeStatus {
     crate::youtube::status(&app)
 }

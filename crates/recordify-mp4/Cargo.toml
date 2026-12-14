@@ -7,3 +7,4 @@ description = "MP4 muxing and trim for EncodedFrame clip plans"
 
 [dependencies]
 recordify-core = { path = "../recordify-core" }
+soundkit-aac-lc = "0.14"

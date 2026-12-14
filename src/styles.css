@@ -25,6 +25,11 @@
   --text-3: #78736a;
   --border: var(--outline-variant);
   --border-strong: #cfc9bd;
+  --scrim: rgba(26, 25, 24, 0.4);
+  --shadow: rgba(26, 25, 24, 0.12);
+  --shadow-strong: rgba(26, 25, 24, 0.18);
+  --overlay-chip: rgba(250, 248, 245, 0.92);
+  --scrollbar: rgba(26, 25, 24, 0.12);
   --radius: 4px;
   --radius-sm: 2px;
   --font-display: "Crimson Pro", Georgia, serif;
@@ -40,6 +45,37 @@
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+}
+
+/* Warm charcoal dark — same red accent, no purple glow. */
+:root[data-theme="dark"] {
+  --primary: #e85a52;
+  --primary-hover: #f0756e;
+  --on-primary: #1a0a09;
+  --secondary: #b0aaa2;
+  --bg: #141312;
+  --surface: #1a1918;
+  --surface-low: #201f1d;
+  --surface-container: #2a2826;
+  --surface-high: #353330;
+  --surface-bright: #242220;
+  --on-surface: #f2efe9;
+  --on-surface-variant: #b0aaa2;
+  --outline: #8a857c;
+  --outline-variant: #3d3a36;
+  --error: #ffb4ab;
+  --ok: #6fdb9a;
+  --warn: #e6c07b;
+  --danger: #ffb4ab;
+  --accent-soft: rgba(232, 90, 82, 0.18);
+  --text-3: #8a857c;
+  --border-strong: #4a4640;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --shadow: rgba(0, 0, 0, 0.35);
+  --shadow-strong: rgba(0, 0, 0, 0.5);
+  --overlay-chip: rgba(36, 34, 32, 0.92);
+  --scrollbar: rgba(242, 239, 233, 0.14);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -284,7 +320,7 @@ kbd {
   border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
-  background: rgba(250, 248, 245, 0.92);
+  background: var(--overlay-chip);
   border: 1px solid var(--outline-variant);
 }
 .select-check input { accent-color: var(--primary); width: 15px; height: 15px; }
@@ -807,7 +843,7 @@ select {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(26, 25, 24, 0.4);
+  background: var(--scrim);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -820,7 +856,7 @@ select {
   background: var(--surface-bright);
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius);
-  box-shadow: 0 20px 50px rgba(26, 25, 24, 0.18);
+  box-shadow: 0 20px 50px var(--shadow-strong);
 }
 .sheet-header {
   display: flex;
@@ -903,7 +939,7 @@ select {
   border-radius: var(--radius);
   background: var(--surface-bright);
   border: 1px solid var(--outline-variant);
-  box-shadow: 0 10px 28px rgba(26, 25, 24, 0.12);
+  box-shadow: 0 10px 28px var(--shadow);
   animation: rise 0.25s ease-out;
   font-size: 13px;
 }
@@ -915,7 +951,7 @@ select {
 
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(26, 25, 24, 0.12);
+  background: var(--scrollbar);
   border-radius: 5px;
   border: 3px solid transparent;
   background-clip: padding-box;

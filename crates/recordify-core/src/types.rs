@@ -115,6 +115,8 @@ pub enum CaptureEvent {
     Stopped(CaptureError),
     SourceInactive,
     SourceActive,
+    /// Non-fatal issue (for example WASAPI failed to open). Capture may continue without audio.
+    Warning(String),
 }
 
 pub type EventHandler = Arc<dyn Fn(CaptureEvent) + Send + Sync>;

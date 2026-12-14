@@ -5,6 +5,7 @@ mod clips;
 mod commands;
 mod config;
 mod controller;
+mod hotkey_capture;
 mod share;
 mod system;
 mod tray;
@@ -122,6 +123,10 @@ fn main() {
             commands::open_clips_folder,
             commands::relaunch,
             commands::hide_window,
+            commands::pause_hotkey,
+            commands::resume_hotkey,
+            commands::capture_hotkey,
+            commands::cancel_hotkey_capture,
             commands::youtube_status,
             commands::youtube_connect,
             commands::youtube_disconnect,

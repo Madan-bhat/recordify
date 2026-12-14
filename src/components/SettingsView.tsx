@@ -188,6 +188,23 @@ export function SettingsView({
       </section>
 
       <section>
+        <h2>Appearance</h2>
+        <div className="group">
+          <Row title="Theme" detail="Dark keeps the same warm red accent on charcoal surfaces.">
+            <Segmented
+              value={config.theme}
+              options={[
+                { value: "system", label: "System" },
+                { value: "light", label: "Light" },
+                { value: "dark", label: "Dark" },
+              ]}
+              onChange={(theme) => updateConfig((cfg) => ({ ...cfg, theme }))}
+            />
+          </Row>
+        </div>
+      </section>
+
+      <section>
         <h2>Shortcut</h2>
         <div className="group">
           <Row

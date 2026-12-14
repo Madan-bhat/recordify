@@ -27,6 +27,7 @@ export type YoutubePrivacy = "private" | "unlisted" | "public";
 
 export type YoutubeShortsMode = "off" | "auto" | "always";
 export type ShareTarget = "discord" | "drive";
+export type UiTheme = "light" | "dark" | "system";
 
 export interface AppConfig {
   capture: CaptureSettings;
@@ -45,6 +46,7 @@ export interface AppConfig {
   overlayAvatarPath: string | null;
   overlaySizePercent: number;
   verticalShortsCapture: boolean;
+  theme: UiTheme;
 }
 
 export interface YoutubeStatus {
@@ -205,6 +207,10 @@ export const api = {
   openClipsFolder: () => invoke<void>("open_clips_folder"),
   relaunch: () => invoke<void>("relaunch"),
   hideWindow: () => invoke<void>("hide_window"),
+  pauseHotkey: () => invoke<void>("pause_hotkey"),
+  resumeHotkey: () => invoke<void>("resume_hotkey"),
+  captureHotkey: () => invoke<string>("capture_hotkey"),
+  cancelHotkeyCapture: () => invoke<void>("cancel_hotkey_capture"),
   youtubeStatus: () => invoke<YoutubeStatus>("youtube_status"),
   youtubeConnect: () => invoke<YoutubeStatus>("youtube_connect"),
   youtubeDisconnect: () => invoke<YoutubeStatus>("youtube_disconnect"),

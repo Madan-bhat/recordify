@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ClipInfo } from "./api";
 import { useClips, useConfig, useStatus, useToasts } from "./hooks";
 import { Masthead, View } from "./components/Sidebar";
@@ -7,6 +7,7 @@ import { Editor } from "./components/Editor";
 import { SettingsView } from "./components/SettingsView";
 import { Onboarding } from "./components/Onboarding";
 import { Toasts } from "./components/Toasts";
+import { applyTheme } from "./theme";
 
 export default function App() {
   const { toasts, push, dismiss } = useToasts();
@@ -17,6 +18,16 @@ export default function App() {
   const [view, setView] = useState<View>("clips");
   const [editing, setEditing] = useState<ClipInfo | null>(null);
   const [rerunOnboarding, setRerunOnboarding] = useState(false);
+
+  useEffect(() => {
+    if (!config) return;
+    applyTheme(config.theme);
+    if (config.theme !== "system") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyTheme("system");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [config?.theme]);
 
   if (!config || !status) return <div className="loading" />;
 

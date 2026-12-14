@@ -30,7 +30,7 @@ pub fn host_time_now() -> f64 {
 
 pub(super) struct Shared {
     pub(super) buffer: ReplayBuffer<EncodedFrame>,
-    handler: Option<EventHandler>,
+    pub(super) handler: Option<EventHandler>,
     buffer_seconds: f64,
 }
 

@@ -1,5 +1,6 @@
 use openh264::encoder::{
-    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode, UsageType,
+    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, Level, Profile, QpRange,
+    RateControlMode, UsageType,
 };
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::{OpenH264API, Timestamp};
@@ -18,19 +19,27 @@ impl SoftEncoder {
         let h = height & !1;
         let fps = fps.max(1);
         let api = OpenH264API::from_source();
-        // Camera defaults + frame skipping made every Windows clip look like "Low" regardless of settings.
+        // Replay buffer is not a live call — NonRealTime spends more cycles for sharper screen text.
+        // QP max is the real quality lever; Complexity alone barely changes perceived detail.
+        let (complexity, qp, profile) = match quality {
+            VideoQuality::Low => (Complexity::Low, QpRange::new(22, 40), Profile::Main),
+            VideoQuality::Medium => (Complexity::Medium, QpRange::new(16, 34), Profile::High),
+            VideoQuality::High => (Complexity::High, QpRange::new(10, 26), Profile::High),
+        };
         let config = EncoderConfig::new()
-            .usage_type(UsageType::ScreenContentRealTime)
-            .rate_control_mode(RateControlMode::Bitrate)
+            .usage_type(UsageType::ScreenContentNonRealTime)
+            .rate_control_mode(RateControlMode::Timestamp)
             .skip_frames(false)
             .max_frame_rate(FrameRate::from_hz(fps as f32))
             .bitrate(BitRate::from_bps(bitrate.max(500_000)))
             .intra_frame_period(IntraFramePeriod::from_num_frames(fps))
-            .complexity(match quality {
-                VideoQuality::Low => Complexity::Low,
-                VideoQuality::Medium => Complexity::Medium,
-                VideoQuality::High => Complexity::High,
-            });
+            .complexity(complexity)
+            .qp(qp)
+            .profile(profile)
+            .level(Level::Level_4_1)
+            .adaptive_quantization(false)
+            .background_detection(false)
+            .scene_change_detect(true);
         let encoder = Encoder::with_api_config(api, config)
             .map_err(|e| CaptureError::new(format!("Couldn't start the video encoder: {e}")))?;
         Ok(Self { encoder, width: w, height: h, fps })
@@ -126,14 +135,54 @@ fn scale_bgra_region(
     if cw == 0 || ch == 0 || out_w == 0 || out_h == 0 {
         return out;
     }
+    // 1:1 copy path.
+    if cw == out_w && ch == out_h {
+        for y in 0..out_h {
+            let s = (oy + y) * src_stride + ox * 4;
+            let d = y * out_w * 4;
+            let row = out_w * 4;
+            if s + row <= src.len() && d + row <= out.len() {
+                out[d..d + row].copy_from_slice(&src[s..s + row]);
+            }
+        }
+        return out;
+    }
+
+    // Bilinear — nearest-neighbor made downscaled UI look soft even at High bitrate.
+    let x_scale = cw as f64 / out_w as f64;
+    let y_scale = ch as f64 / out_h as f64;
+    let max_x = cw.saturating_sub(1);
+    let max_y = ch.saturating_sub(1);
     for y in 0..out_h {
-        let sy = oy + (y * ch) / out_h;
+        let sy = (y as f64 + 0.5) * y_scale - 0.5;
+        let sy0 = sy.floor().max(0.0) as usize;
+        let sy1 = (sy0 + 1).min(max_y);
+        let fy = (sy - sy0 as f64).clamp(0.0, 1.0);
+        let iy = 1.0 - fy;
         for x in 0..out_w {
-            let sx = ox + (x * cw) / out_w;
-            let s = sy * src_stride + sx * 4;
+            let sx = (x as f64 + 0.5) * x_scale - 0.5;
+            let sx0 = sx.floor().max(0.0) as usize;
+            let sx1 = (sx0 + 1).min(max_x);
+            let fx = (sx - sx0 as f64).clamp(0.0, 1.0);
+            let ix = 1.0 - fx;
+
+            let p = |px: usize, py: usize| {
+                let i = (oy + py) * src_stride + (ox + px) * 4;
+                if i + 4 <= src.len() {
+                    [src[i], src[i + 1], src[i + 2], src[i + 3]]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            };
+            let a = p(sx0, sy0);
+            let b = p(sx1, sy0);
+            let c = p(sx0, sy1);
+            let d4 = p(sx1, sy1);
             let d = (y * out_w + x) * 4;
-            if s + 4 <= src.len() {
-                out[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            for ch_i in 0..4 {
+                let top = a[ch_i] as f64 * ix + b[ch_i] as f64 * fx;
+                let bot = c[ch_i] as f64 * ix + d4[ch_i] as f64 * fx;
+                out[d + ch_i] = (top * iy + bot * fy).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
