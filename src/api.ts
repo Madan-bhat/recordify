@@ -67,7 +67,9 @@ export interface YoutubeUploadResult {
 export interface YoutubeBulkResult {
   uploaded: number;
   failed: number;
+  skipped: number;
   items: { path: string; ok: boolean; videoId: string | null; error: string | null }[];
+  stoppedReason: string | null;
 }
 
 export interface YoutubeUploadProgress {

@@ -1,5 +1,15 @@
-import { useMemo, useState } from "react";
-import { api, AppConfig, ClipInfo, errorText, fileUrl, StatusSnapshot, Toast } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useMemo, useState } from "react";
+import {
+  api,
+  AppConfig,
+  ClipInfo,
+  errorText,
+  fileUrl,
+  StatusSnapshot,
+  Toast,
+  YoutubeUploadProgress,
+} from "../api";
 import { formatBytes, formatDuration, formatRelative } from "../format";
 import { Icon, Keycaps } from "./ui";
 
@@ -21,11 +31,28 @@ export function ClipsView({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [selecting, setSelecting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const filtered = useMemo(
     () => (clips ?? []).filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase())),
     [clips, query],
   );
   const totalBytes = (clips ?? []).reduce((sum, c) => sum + c.size, 0);
+  const allFilteredSelected = filtered.length > 0 && filtered.every((c) => selected.has(c.path));
+
+  useEffect(() => {
+    if (!uploading) return;
+    const unlisten = listen<YoutubeUploadProgress>("youtube-upload-progress", (event) => {
+      const p = event.payload;
+      if (p.phase.startsWith("bulk:")) {
+        setBulkProgress(p.phase.slice("bulk:".length));
+      } else if (p.totalBytes > 0) {
+        setBulkProgress(`${Math.round(p.percent)}%`);
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [uploading]);
 
   const toggle = (path: string) => {
     setSelected((prev) => {
@@ -35,6 +62,16 @@ export function ClipsView({
       return next;
     });
   };
+
+  const selectAllFiltered = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const clip of filtered) next.add(clip.path);
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelected(new Set());
 
   const remove = async (clip: ClipInfo) => {
     try {
@@ -53,15 +90,25 @@ export function ClipsView({
   const bulkUpload = async () => {
     const paths = [...selected];
     if (!paths.length) return;
+    if (paths.length > 6) {
+      const ok = window.confirm(
+        `Upload ${paths.length} clips to YouTube?\n\nGoogle’s default API quota only covers about 6 uploads per day. Extra clips will fail until tomorrow (or until you raise the quota in Google Cloud).`,
+      );
+      if (!ok) return;
+    }
     setUploading(true);
+    setBulkProgress(`0/${paths.length}`);
     try {
       const result = await api.youtubeUploadMany(paths, config.youtubeUploadPrivacy, config.openYoutubeStudioAfterUpload);
+      const skipped = result.skipped ?? 0;
+      const parts = [`Uploaded ${result.uploaded}`];
+      if (result.failed) parts.push(`failed ${result.failed}`);
+      if (skipped) parts.push(`skipped ${skipped}`);
+      const detail = result.stoppedReason ? ` — ${result.stoppedReason}` : "";
+      const firstError = result.items.find((i) => !i.ok && i.error && !i.error.startsWith("Skipped:"))?.error;
       toast({
-        text:
-          result.failed === 0
-            ? `Uploaded ${result.uploaded} clip${result.uploaded === 1 ? "" : "s"} to YouTube`
-            : `Uploaded ${result.uploaded}, failed ${result.failed}`,
-        isError: result.failed > 0 && result.uploaded === 0,
+        text: `${parts.join(", ")}${detail}${!result.stoppedReason && firstError ? ` — ${firstError}` : ""}`,
+        isError: result.uploaded === 0,
       });
       setSelected(new Set());
       setSelecting(false);
@@ -69,6 +116,7 @@ export function ClipsView({
       toast({ text: errorText(e), isError: true });
     } finally {
       setUploading(false);
+      setBulkProgress(null);
     }
   };
 
@@ -87,11 +135,16 @@ export function ClipsView({
             <>
               <button
                 className="secondary"
-                disabled={!selected.size || uploading}
-                onClick={bulkUpload}
+                disabled={!filtered.length || uploading}
+                onClick={() => (allFilteredSelected ? clearSelection() : selectAllFiltered())}
               >
+                {allFilteredSelected ? "Deselect all" : "Select all"}
+              </button>
+              <button className="secondary" disabled={!selected.size || uploading} onClick={bulkUpload}>
                 <Icon name="youtube" size={16} />
-                {uploading ? "Uploading…" : `Upload ${selected.size || ""}`.trim()}
+                {uploading
+                  ? `Uploading ${bulkProgress ?? "…"}`
+                  : `Upload ${selected.size || ""}`.trim()}
               </button>
               <button
                 className="secondary"

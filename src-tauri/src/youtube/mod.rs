@@ -20,6 +20,7 @@ pub use credentials::is_configured;
 pub use oauth::connect;
 pub use tokens::{clear_tokens, load_tokens, token_path};
 pub use upload::{upload_video, UploadProgress, YoutubePrivacy};
+use upload::{is_auth_error, is_quota_or_limit_error, is_transient_error};
 
 const YOUTUBE_UPLOAD_SCOPE: &str = "https://www.googleapis.com/auth/youtube.upload";
 const YOUTUBE_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/youtube.readonly";
@@ -195,7 +196,10 @@ pub struct YoutubeBulkItemResult {
 pub struct YoutubeBulkResult {
     pub uploaded: u32,
     pub failed: u32,
+    pub skipped: u32,
     pub items: Vec<YoutubeBulkItemResult>,
+    /// Set when remaining uploads were aborted (quota, auth, …).
+    pub stopped_reason: Option<String>,
 }
 
 pub fn upload_many(
@@ -214,9 +218,23 @@ pub fn upload_many(
     let mut items = Vec::with_capacity(paths.len());
     let mut uploaded = 0u32;
     let mut failed = 0u32;
+    let mut skipped = 0u32;
     let mut first_id: Option<String> = None;
+    let mut stopped_reason: Option<String> = None;
+    let total = paths.len();
 
     for (index, raw) in paths.iter().enumerate() {
+        if let Some(reason) = &stopped_reason {
+            skipped += 1;
+            items.push(YoutubeBulkItemResult {
+                path: raw.clone(),
+                ok: false,
+                video_id: None,
+                error: Some(format!("Skipped: {reason}")),
+            });
+            continue;
+        }
+
         let path = match clips::resolve_in(&controller.clips_dir(), raw) {
             Ok(p) => p,
             Err(e) => {
@@ -230,20 +248,38 @@ pub fn upload_many(
                 continue;
             }
         };
-        let title = path
+        let mut title = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("Clip {}", index + 1));
+        // YouTube titles max out at 100 characters.
+        if title.chars().count() > 100 {
+            title = title.chars().take(100).collect();
+        }
         emit_progress(
             app,
             UploadProgress {
-                phase: format!("bulk:{}/{}", index + 1, paths.len()),
+                phase: format!("bulk:{}/{}", index + 1, total),
                 bytes_sent: 0,
                 total_bytes: 0,
-                percent: (index as f64 / paths.len() as f64) * 100.0,
+                percent: (index as f64 / total as f64) * 100.0,
             },
         );
-        match upload_video(app, &path, &title, "", privacy, &[]) {
+
+        let mut attempt: u32 = 0;
+        let outcome = loop {
+            attempt += 1;
+            match upload_video(app, &path, &title, "", privacy, &[]) {
+                Ok(video_id) => break Ok(video_id),
+                Err(e) if attempt < 3 && is_transient_error(&e) => {
+                    log::warn!("bulk upload retry {attempt} for {}: {e}", path.display());
+                    std::thread::sleep(std::time::Duration::from_secs(2 * u64::from(attempt)));
+                }
+                Err(e) => break Err(e),
+            }
+        };
+
+        match outcome {
             Ok(video_id) => {
                 if first_id.is_none() {
                     first_id = Some(video_id.clone());
@@ -258,12 +294,16 @@ pub fn upload_many(
             }
             Err(e) => {
                 failed += 1;
+                let abort = is_quota_or_limit_error(&e) || is_auth_error(&e);
                 items.push(YoutubeBulkItemResult {
                     path: path.to_string_lossy().into_owned(),
                     ok: false,
                     video_id: None,
-                    error: Some(e),
+                    error: Some(e.clone()),
                 });
+                if abort {
+                    stopped_reason = Some(e);
+                }
             }
         }
     }
@@ -277,6 +317,8 @@ pub fn upload_many(
     Ok(YoutubeBulkResult {
         uploaded,
         failed,
+        skipped,
         items,
+        stopped_reason,
     })
 }

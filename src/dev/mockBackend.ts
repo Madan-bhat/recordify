@@ -158,6 +158,8 @@ mockIPC(
               resolve({
                 uploaded: paths.length,
                 failed: 0,
+                skipped: 0,
+                stoppedReason: null,
                 items: paths.map((path) => ({ path, ok: true, videoId: "dQw4w9WgXcQ", error: null })),
               }),
             700,

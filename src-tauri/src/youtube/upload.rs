@@ -193,18 +193,39 @@ pub fn upload_video(
     Ok(video_id)
 }
 
-fn map_youtube_error(status: u16, body: &str) -> String {
+pub fn map_youtube_error(status: u16, body: &str) -> String {
     if body.contains("youtubeSignupRequired") {
         return "This Google account needs a YouTube channel before you can upload.".into();
     }
-    if body.contains("quotaExceeded") {
-        return "YouTube API quota is exhausted for today. Try again tomorrow.".into();
+    if body.contains("quotaExceeded") || body.contains("dailyLimitExceeded") {
+        return "YouTube API quota is exhausted for today. Default projects only allow a handful of uploads per day — try again tomorrow, or request a quota increase in Google Cloud.".into();
     }
     if body.contains("uploadLimitExceeded") {
-        return "This channel has hit YouTube's upload limit.".into();
+        return "This channel has hit YouTube's upload limit for now.".into();
     }
-    if status == 401 || status == 403 {
-        return format!("YouTube rejected the upload ({status}). Disconnect and connect again. {body}");
+    if status == 401 {
+        return "YouTube sign-in expired. Disconnect and Sign in with Google again.".into();
+    }
+    if status == 403 {
+        return format!("YouTube rejected the upload (403). {body}");
+    }
+    if status == 429 || status == 500 || status == 503 {
+        return format!("YouTube is temporarily unavailable ({status}). Will retry shortly.");
     }
     format!("YouTube upload failed ({status}): {body}")
+}
+
+pub fn is_quota_or_limit_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("quota") || m.contains("upload limit") || m.contains("dailylimit")
+}
+
+pub fn is_auth_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("sign-in expired") || m.contains("disconnect and sign in") || m.contains("(401)")
+}
+
+pub fn is_transient_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("temporarily unavailable") || m.contains("(429)") || m.contains("(500)") || m.contains("(503)") || m.contains("timed out") || m.contains("connection")
 }
