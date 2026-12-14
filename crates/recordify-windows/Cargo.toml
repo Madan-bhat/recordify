@@ -10,6 +10,7 @@ recordify-core = { path = "../recordify-core" }
 recordify-mp4 = { path = "../recordify-mp4" }
 serde = { version = "1", features = ["derive"] }
 log = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 openh264 = { version = "0.8", features = ["source"] }

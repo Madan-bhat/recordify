@@ -79,27 +79,57 @@ impl SoftEncoder {
     }
 }
 
-/// Nearest-neighbor scale/crop of a BGRA frame into `out_w`×`out_h` (tightly packed).
+/// Nearest-neighbor scale of a BGRA frame into `out_w`×`out_h` (tightly packed).
 pub fn scale_bgra(src: &[u8], src_w: usize, src_h: usize, src_stride: usize, out_w: usize, out_h: usize) -> Vec<u8> {
-    let mut out = vec![0u8; out_w.saturating_mul(out_h).saturating_mul(4)];
+    scale_bgra_region(src, src_w, src_h, src_stride, 0, 0, src_w, src_h, out_w, out_h)
+}
+
+/// Center-crops the source to the output aspect ratio, then scales (cover-fit).
+pub fn scale_bgra_cover(
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    src_stride: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<u8> {
     if src_w == 0 || src_h == 0 || out_w == 0 || out_h == 0 {
-        return out;
+        return vec![0u8; out_w.saturating_mul(out_h).saturating_mul(4)];
     }
-    if src_w == out_w && src_h == out_h {
-        for y in 0..out_h {
-            let s = y * src_stride;
-            let d = y * out_w * 4;
-            let n = out_w * 4;
-            if s + n <= src.len() && d + n <= out.len() {
-                out[d..d + n].copy_from_slice(&src[s..s + n]);
-            }
-        }
+    let src_aspect = src_w as f64 / src_h as f64;
+    let out_aspect = out_w as f64 / out_h as f64;
+    let (cw, ch, ox, oy) = if src_aspect > out_aspect {
+        let cw = ((src_h as f64 * out_aspect).round() as usize).max(1).min(src_w);
+        let ox = (src_w - cw) / 2;
+        (cw, src_h, ox, 0)
+    } else {
+        let ch = ((src_w as f64 / out_aspect).round() as usize).max(1).min(src_h);
+        let oy = (src_h - ch) / 2;
+        (src_w, ch, 0, oy)
+    };
+    scale_bgra_region(src, src_w, src_h, src_stride, ox, oy, cw, ch, out_w, out_h)
+}
+
+fn scale_bgra_region(
+    src: &[u8],
+    _src_w: usize,
+    _src_h: usize,
+    src_stride: usize,
+    ox: usize,
+    oy: usize,
+    cw: usize,
+    ch: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<u8> {
+    let mut out = vec![0u8; out_w.saturating_mul(out_h).saturating_mul(4)];
+    if cw == 0 || ch == 0 || out_w == 0 || out_h == 0 {
         return out;
     }
     for y in 0..out_h {
-        let sy = (y * src_h) / out_h;
+        let sy = oy + (y * ch) / out_h;
         for x in 0..out_w {
-            let sx = (x * src_w) / out_w;
+            let sx = ox + (x * cw) / out_w;
             let s = sy * src_stride + sx * 4;
             let d = (y * out_w + x) * 4;
             if s + 4 <= src.len() {
@@ -108,4 +138,57 @@ pub fn scale_bgra(src: &[u8], src_w: usize, src_h: usize, src_stride: usize, out
         }
     }
     out
+}
+
+/// RGBA overlay (straight alpha) blended onto BGRA in the bottom-right corner.
+pub fn blend_avatar_bgra(
+    bgra: &mut [u8],
+    frame_w: usize,
+    frame_h: usize,
+    rgba: &[u8],
+    overlay_w: usize,
+    overlay_h: usize,
+) {
+    if overlay_w == 0 || overlay_h == 0 || frame_w == 0 || frame_h == 0 {
+        return;
+    }
+    if rgba.len() < overlay_w * overlay_h * 4 || bgra.len() < frame_w * frame_h * 4 {
+        return;
+    }
+    let margin = (frame_h / 40).max(8);
+    let dest_x = frame_w.saturating_sub(overlay_w + margin);
+    let dest_y = frame_h.saturating_sub(overlay_h + margin);
+    for y in 0..overlay_h {
+        for x in 0..overlay_w {
+            let si = (y * overlay_w + x) * 4;
+            let a = rgba[si + 3] as u16;
+            if a == 0 {
+                continue;
+            }
+            let dx = dest_x + x;
+            let dy = dest_y + y;
+            if dx >= frame_w || dy >= frame_h {
+                continue;
+            }
+            let di = (dy * frame_w + dx) * 4;
+            let inv = 255 - a;
+            // BGRA destination, RGBA source.
+            bgra[di] = ((bgra[di] as u16 * inv + rgba[si + 2] as u16 * a) / 255) as u8;
+            bgra[di + 1] = ((bgra[di + 1] as u16 * inv + rgba[si + 1] as u16 * a) / 255) as u8;
+            bgra[di + 2] = ((bgra[di + 2] as u16 * inv + rgba[si] as u16 * a) / 255) as u8;
+        }
+    }
+}
+
+/// Load and resize an avatar image to `target_h` tall (width keeps aspect), RGBA.
+pub fn load_avatar_rgba(path: &std::path::Path, target_h: u32) -> Option<(Vec<u8>, usize, usize)> {
+    let img = image::open(path).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 || target_h < 2 {
+        return None;
+    }
+    let target_h = target_h & !1;
+    let target_w = (((u64::from(w) * u64::from(target_h)) / u64::from(h)) as u32).max(2) & !1;
+    let resized = image::imageops::resize(&img, target_w, target_h, image::imageops::FilterType::Triangle);
+    Some((resized.into_raw(), target_w as usize, target_h as usize))
 }

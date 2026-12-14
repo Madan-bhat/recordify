@@ -315,12 +315,20 @@ export function Onboarding({
 
   return (
     <div className="onboarding">
-      <div className="titlebar-space" data-tauri-drag-region />
-      <div className="progress">
-        {STEPS.map((s, i) => (
-          <span key={s} className={i === step ? "active" : i < step ? "done" : ""} />
-        ))}
-      </div>
+      <header className="onboarding-bar" data-tauri-drag-region>
+        <div className="onboarding-brand" data-tauri-drag-region>
+          <img src="/logo.svg" alt="" width={20} height={20} />
+          <span>Recordify</span>
+        </div>
+        <div className="progress" aria-label={`Onboarding step ${step + 1} of ${STEPS.length}`}>
+          {STEPS.map((s, i) => (
+            <span key={s} className={i === step ? "active" : i < step ? "done" : ""} />
+          ))}
+        </div>
+        <span className="mono onboarding-step-count">
+          {step + 1} / {STEPS.length}
+        </span>
+      </header>
       <div className="onboarding-body">{content}</div>
     </div>
   );

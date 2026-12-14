@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ClipInfo } from "./api";
 import { useClips, useConfig, useStatus, useToasts } from "./hooks";
-import { Sidebar, View } from "./components/Sidebar";
+import { Masthead, View } from "./components/Sidebar";
 import { ClipsView } from "./components/ClipsView";
 import { Editor } from "./components/Editor";
 import { SettingsView } from "./components/SettingsView";
@@ -39,7 +39,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar
+      <Masthead
         view={editing ? "clips" : view}
         onNavigate={(v) => {
           setEditing(null);

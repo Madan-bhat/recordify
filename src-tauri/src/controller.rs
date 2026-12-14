@@ -35,6 +35,17 @@ impl Status {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CaptureHealth {
+    pub target_fps: u32,
+    pub resolution: Option<String>,
+    pub encoder: Option<String>,
+    pub bitrate_mbps: Option<f64>,
+    pub privacy_paused: bool,
+    pub queue_pending: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusSnapshot {
     pub status: Status,
     pub info: Option<CaptureInfo>,
@@ -44,6 +55,7 @@ pub struct StatusSnapshot {
     pub hotkey: String,
     pub hotkey_registered: bool,
     pub memory_estimate_bytes: u64,
+    pub health: CaptureHealth,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +128,26 @@ impl Controller {
         let config = self.config();
         let run = self.run.lock().unwrap();
         let (w, h) = media::main_display_pixel_size();
+        let privacy_paused = matches!(
+            &run.status,
+            Status::Waiting(msg) if msg.to_ascii_lowercase().contains("privacy")
+        );
+        let queue = crate::youtube::queue::snapshot(&self.app);
+        let queue_pending = queue.pending + queue.uploading;
+        let health = CaptureHealth {
+            target_fps: config.capture.frames_per_second,
+            resolution: run.info.as_ref().map(|i| format!("{}×{}", i.width, i.height)),
+            encoder: run.info.as_ref().map(|i| {
+                if i.hardware_encoder {
+                    "Hardware".into()
+                } else {
+                    "Software".into()
+                }
+            }),
+            bitrate_mbps: run.info.as_ref().map(|i| f64::from(i.bitrate) / 1_000_000.0),
+            privacy_paused,
+            queue_pending,
+        };
         StatusSnapshot {
             status: run.status.clone(),
             info: run.info.clone(),
@@ -124,7 +156,8 @@ impl Controller {
             saves_in_flight: self.saves_in_flight.load(Ordering::SeqCst),
             hotkey: config.hotkey.clone(),
             hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
-            memory_estimate_bytes: config.capture.estimated_buffer_bytes(w, h),
+            memory_estimate_bytes: config.capture_for_engine().estimated_buffer_bytes(w, h),
+            health,
         }
     }
 
@@ -173,7 +206,7 @@ impl Controller {
         }
 
         let config = self.config();
-        let mut settings = config.capture.clone();
+        let mut settings = config.capture_for_engine();
         if settings.capture_microphone {
             let granted = match permissions::microphone() {
                 PermissionState::Granted => true,
@@ -339,12 +372,21 @@ impl Controller {
                         tray::flash_saved(&this.app);
                         let _ = this.app.emit("clips-changed", path.to_string_lossy().into_owned());
                         if config.youtube_auto_upload {
+                            let duration = media::duration(&path);
+                            let thumb = if config.youtube_upload_thumbnail {
+                                // Thumbnail may not exist until the next list_clips; skip for now.
+                                None
+                            } else {
+                                None
+                            };
                             crate::youtube::auto_upload_saved_clip(
                                 &this.app,
                                 &path,
                                 &name,
                                 &config.youtube_upload_privacy,
-                                config.open_youtube_studio_after_upload,
+                                &config.youtube_shorts_mode,
+                                duration,
+                                thumb,
                             );
                         }
                     }

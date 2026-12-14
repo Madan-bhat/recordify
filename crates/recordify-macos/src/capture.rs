@@ -8,7 +8,7 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
-use objc2_core_foundation::{CFRetained, CFType};
+use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{kCGColorSpaceSRGB, kCGDisplayStreamYCbCrMatrix_ITU_R_709_2};
 use objc2_core_media::{CMClock, CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
@@ -289,7 +289,27 @@ impl CaptureEngine {
             config.setQueueDepth(5);
             config.setShowsCursor(settings.shows_cursor);
             config.setScalesToFit(true);
-            config.setPreservesAspectRatio(true);
+            if settings.vertical_shorts {
+                // Center-crop the content filter's rect to 9:16 (points), then scale to output.
+                let cw = rect.size.width;
+                let ch = rect.size.height;
+                let target_aspect = 9.0 / 16.0;
+                let (crop_w, crop_h, ox, oy) = if cw / ch > target_aspect {
+                    let crop_w = ch * target_aspect;
+                    (crop_w, ch, (cw - crop_w) * 0.5, 0.0)
+                } else {
+                    let crop_h = cw / target_aspect;
+                    (cw, crop_h, 0.0, (ch - crop_h) * 0.5)
+                };
+                let crop = CGRect {
+                    origin: CGPoint { x: rect.origin.x + ox, y: rect.origin.y + oy },
+                    size: CGSize { width: crop_w, height: crop_h },
+                };
+                config.setSourceRect(crop);
+                config.setPreservesAspectRatio(true);
+            } else {
+                config.setPreservesAspectRatio(true);
+            }
             config.setCapturesAudio(settings.capture_system_audio);
             config.setSampleRate(48_000);
             config.setChannelCount(2);

@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clip_meta;
 mod clips;
 mod commands;
 mod config;
 mod controller;
+mod share;
 mod system;
 mod tray;
 mod youtube;
@@ -126,6 +128,11 @@ fn main() {
             commands::youtube_upload,
             commands::youtube_upload_many,
             commands::youtube_open_studio,
+            commands::youtube_queue,
+            commands::youtube_queue_retry,
+            commands::youtube_queue_clear_finished,
+            commands::suggest_youtube_title,
+            commands::share_clip,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -141,6 +148,8 @@ fn main() {
             controller.allow_media_dir(&controller.clips_dir());
             controller.allow_media_dir(&controller.thumbnails_dir());
             system::observe_sleep_and_lock(&controller);
+            system::observe_privacy_focus(&controller);
+            youtube::queue::kick(&handle);
 
             let config = controller.config();
             if config.onboarding_complete {

@@ -86,8 +86,11 @@ impl CaptureEngine {
         let stop = self.stop.clone();
         let fps = settings.frames_per_second.max(1);
         let quality = settings.quality;
+        let vertical = settings.vertical_shorts;
+        let overlay_path = settings.overlay_avatar_path.clone();
+        let overlay_pct = settings.overlay_size_percent.clamp(8, 40);
         log::info!(
-            "windows capture start {out_w}x{out_h} @{fps}fps {}bps quality={quality:?}",
+            "windows capture start {out_w}x{out_h} @{fps}fps {}bps quality={quality:?} vertical={vertical}",
             bitrate
         );
 
@@ -115,6 +118,9 @@ impl CaptureEngine {
                     fps,
                     bitrate,
                     quality,
+                    vertical,
+                    overlay_path,
+                    overlay_pct,
                 );
                 stop.store(true, Ordering::SeqCst);
                 running.store(false, Ordering::SeqCst);
@@ -245,6 +251,9 @@ fn run_loop(
     fps: u32,
     bitrate: u32,
     quality: VideoQuality,
+    vertical: bool,
+    overlay_path: Option<std::path::PathBuf>,
+    overlay_pct: u32,
 ) -> Result<(), CaptureError> {
     let (device, context) = d3d_device()?;
     let mut duplication = duplicate_output(&device, monitor_index)?;
@@ -252,6 +261,19 @@ fn run_loop(
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
     let mut next_frame = Instant::now();
     let mut last_bgra: Option<Vec<u8>> = None;
+    let avatar = overlay_path.as_ref().and_then(|p| {
+        let target_h = ((out_h as u64 * u64::from(overlay_pct)) / 100).max(16) as u32;
+        match super::encode::load_avatar_rgba(p, target_h) {
+            Some(v) => {
+                log::info!("avatar overlay loaded {}×{} from {}", v.1, v.2, p.display());
+                Some(v)
+            }
+            None => {
+                log::warn!("couldn't load avatar overlay from {}", p.display());
+                None
+            }
+        }
+    });
 
     while !stop.load(Ordering::SeqCst) {
         let now = Instant::now();
@@ -299,14 +321,29 @@ fn run_loop(
             let height = desc.Height as usize;
             let slice = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
             let src_w = desc.Width as usize;
-            last_bgra = Some(super::encode::scale_bgra(
-                slice,
-                src_w,
-                height,
-                stride,
-                out_w as usize,
-                out_h as usize,
-            ));
+            let mut scaled = if vertical {
+                super::encode::scale_bgra_cover(
+                    slice,
+                    src_w,
+                    height,
+                    stride,
+                    out_w as usize,
+                    out_h as usize,
+                )
+            } else {
+                super::encode::scale_bgra(
+                    slice,
+                    src_w,
+                    height,
+                    stride,
+                    out_w as usize,
+                    out_h as usize,
+                )
+            };
+            if let Some((rgba, ow, oh)) = avatar.as_ref() {
+                super::encode::blend_avatar_bgra(&mut scaled, out_w as usize, out_h as usize, rgba, *ow, *oh);
+            }
+            last_bgra = Some(scaled);
             unsafe { context.Unmap(&staging, 0) };
             let _ = unsafe { duplication.ReleaseFrame() };
         } else if last_bgra.is_none() {

@@ -36,8 +36,14 @@ export function YoutubeUploadSheet({
   const [title, setTitle] = useState(clip.name);
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
-  const [privacy, setPrivacy] = useState<YoutubePrivacy>("unlisted");
+  const [privacy, setPrivacy] = useState<YoutubePrivacy>(config.youtubeUploadPrivacy);
   const [uploadTrim, setUploadTrim] = useState(trimmed);
+  const duration = uploadTrim ? Math.max(0, range[1] - range[0]) : clip.duration;
+  const shortsDefault =
+    config.youtubeShortsMode === "always" ||
+    (config.youtubeShortsMode === "auto" && duration != null && duration <= 60);
+  const [shorts, setShorts] = useState(shortsDefault);
+  const [useThumb, setUseThumb] = useState(config.youtubeUploadThumbnail && !!clip.thumbnail);
   const [openStudio, setOpenStudio] = useState(config.openYoutubeStudioAfterUpload);
   const [openEditor, setOpenEditor] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -46,6 +52,10 @@ export function YoutubeUploadSheet({
 
   useEffect(() => {
     api.youtubeStatus().then(setStatus).catch(() => setStatus(null));
+    api.suggestYoutubeTitle(clip.path, shortsDefault)
+      .then((t) => setTitle(t))
+      .catch(() => setTitle(clip.name));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once when the sheet opens
   }, []);
 
   useEffect(() => {
@@ -75,13 +85,15 @@ export function YoutubeUploadSheet({
       const result = await api.youtubeUpload({
         path: clip.path,
         title: title.trim(),
-        description,
+        description: description || (shorts ? "Captured with Recordify\n\n#Shorts" : "Captured with Recordify"),
         privacy,
         tags: tagList,
         openStudio: openStudio && !openEditor,
         trimStart: uploadTrim ? range[0] : null,
         trimEnd: uploadTrim ? range[1] : null,
         trimMode: uploadTrim ? trimMode : null,
+        thumbnailPath: useThumb ? clip.thumbnail : null,
+        shorts,
       });
       setResultId(result.videoId);
       if (openStudio && openEditor) {
@@ -167,6 +179,20 @@ export function YoutubeUploadSheet({
             <label className="field">
               <span>Title</span>
               <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} spellCheck={false} />
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={async () => {
+                  try {
+                    setTitle(await api.suggestYoutubeTitle(clip.path, shorts));
+                  } catch {
+                    /* keep current */
+                  }
+                }}
+              >
+                Suggest title
+              </button>
             </label>
             <label className="field">
               <span>Description</span>
@@ -202,6 +228,28 @@ export function YoutubeUploadSheet({
               <label className="check-row">
                 <input type="checkbox" checked={uploadTrim} onChange={(e) => setUploadTrim(e.target.checked)} />
                 <span>Upload the trimmed range only ({trimMode})</span>
+              </label>
+            )}
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={shorts}
+                onChange={async (e) => {
+                  const next = e.target.checked;
+                  setShorts(next);
+                  try {
+                    setTitle(await api.suggestYoutubeTitle(clip.path, next));
+                  } catch {
+                    /* keep */
+                  }
+                }}
+              />
+              <span>Shorts-ready title (#Shorts{duration != null && duration <= 60 ? ", under 60s" : ""})</span>
+            </label>
+            {clip.thumbnail && (
+              <label className="check-row">
+                <input type="checkbox" checked={useThumb} onChange={(e) => setUseThumb(e.target.checked)} />
+                <span>Use clip thumbnail as YouTube custom thumb</span>
               </label>
             )}
             <label className="check-row">

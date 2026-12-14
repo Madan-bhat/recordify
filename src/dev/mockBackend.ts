@@ -28,6 +28,12 @@ let config: AppConfig = {
   openYoutubeStudioAfterUpload: true,
   youtubeAutoUpload: false,
   youtubeUploadPrivacy: "unlisted",
+  youtubeShortsMode: "auto",
+  youtubeUploadThumbnail: true,
+  privacyMode: false,
+  overlayAvatarPath: null,
+  overlaySizePercent: 18,
+  verticalShortsCapture: false,
 };
 
 let youtubeConnected = false;
@@ -48,6 +54,8 @@ let clips: ClipInfo[] = [
   size: size as number,
   modifiedMs: now - (ago as number),
   thumbnail: `/__mock/thumb${i % 3}.jpg`,
+  youtubeVideoId: i === 2 ? "dQw4w9WgXcQ" : null,
+  youtubeUploadedAtMs: i === 2 ? now - 60_000 : null,
 }));
 
 function status(): StatusSnapshot {
@@ -61,6 +69,14 @@ function status(): StatusSnapshot {
     hotkey: config.hotkey,
     hotkeyRegistered: true,
     memoryEstimateBytes: (config.capture.bufferSeconds + 1) * 1.5e6,
+    health: {
+      targetFps: config.capture.framesPerSecond,
+      resolution: recording ? "1728×1080" : null,
+      encoder: recording ? "Hardware" : null,
+      bitrateMbps: recording ? 8.96 : null,
+      privacyPaused: false,
+      queuePending: 0,
+    },
   };
 }
 
@@ -168,6 +184,16 @@ mockIPC(
       }
       case "youtube_open_studio":
         return;
+      case "youtube_queue":
+        return { pending: 0, uploading: 0, failed: 0, items: [] };
+      case "youtube_queue_retry":
+        return 0;
+      case "youtube_queue_clear_finished":
+        return;
+      case "suggest_youtube_title":
+        return "Demo clip · Mar 14, 2026 3:22 PM";
+      case "share_clip":
+        return { target: a.target, message: "Shared (mock)", url: null };
       default:
         return;
     }

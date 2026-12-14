@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -50,6 +52,19 @@ pub struct CaptureSettings {
     pub capture_system_audio: bool,
     pub capture_microphone: bool,
     pub shows_cursor: bool,
+    /// Optional avatar image composited onto each frame (Windows today).
+    #[serde(default)]
+    pub overlay_avatar_path: Option<PathBuf>,
+    /// Overlay height as percent of frame height (8–40).
+    #[serde(default = "default_overlay_size")]
+    pub overlay_size_percent: u32,
+    /// Center-crop capture to 9:16 for Shorts.
+    #[serde(default)]
+    pub vertical_shorts: bool,
+}
+
+fn default_overlay_size() -> u32 {
+    18
 }
 
 impl Default for CaptureSettings {
@@ -63,6 +78,9 @@ impl Default for CaptureSettings {
             capture_system_audio: true,
             capture_microphone: false,
             shows_cursor: true,
+            overlay_avatar_path: None,
+            overlay_size_percent: default_overlay_size(),
+            vertical_shorts: false,
         }
     }
 }
@@ -78,7 +96,11 @@ impl CaptureSettings {
     }
 
     /// Scales a native pixel size down to the height cap, keeping aspect ratio and even dimensions.
+    /// When `vertical_shorts` is on, returns a 9:16 frame that fits inside the height cap.
     pub fn output_size(&self, native_width: f64, native_height: f64) -> (u32, u32) {
+        if self.vertical_shorts {
+            return self.vertical_output_size(native_width, native_height);
+        }
         if native_width <= 0.0 || native_height <= 0.0 {
             return (1920, 1080);
         }
@@ -94,6 +116,23 @@ impl CaptureSettings {
         }
         let even = |v: f64| ((v.floor() as u32) & !1).max(2);
         (even(native_width * scale), even(native_height * scale))
+    }
+
+    /// 9:16 output sized to the height cap (or source height if smaller).
+    pub fn vertical_output_size(&self, _native_width: f64, native_height: f64) -> (u32, u32) {
+        let even = |v: f64| ((v.floor() as u32) & !1).max(2);
+        let mut h = if native_height > 0.0 { native_height } else { 1920.0 };
+        if let Some(max) = self.max_height {
+            h = h.min(f64::from(max));
+        }
+        // Cap portrait width for H.264 as well.
+        let mut w = h * 9.0 / 16.0;
+        let max_width = f64::from(self.codec.max_width());
+        if w > max_width {
+            w = max_width;
+            h = w * 16.0 / 9.0;
+        }
+        (even(w), even(h))
     }
 
     /// Rough in-memory size of a full buffer, for display in settings.
@@ -130,5 +169,18 @@ mod tests {
         let s = CaptureSettings::default();
         assert_eq!(s.bitrate(16, 16), 2_000_000);
         assert_eq!(s.bitrate(8000, 8000), 50_000_000);
+    }
+
+    #[test]
+    fn vertical_shorts_is_9_16() {
+        let s = CaptureSettings {
+            vertical_shorts: true,
+            max_height: Some(1920),
+            ..Default::default()
+        };
+        let (w, h) = s.output_size(1920.0, 1080.0);
+        assert_eq!(h % 2, 0);
+        assert_eq!(w % 2, 0);
+        assert!((f64::from(w) / f64::from(h) - 9.0 / 16.0).abs() < 0.02);
     }
 }

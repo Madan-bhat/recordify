@@ -23,6 +23,18 @@ pub struct AppConfig {
     pub youtube_auto_upload: bool,
     /// Privacy used for auto-upload and bulk upload defaults: private | unlisted | public.
     pub youtube_upload_privacy: String,
+    /// Shorts titles: `off` | `auto` (≤60s) | `always`.
+    pub youtube_shorts_mode: String,
+    /// Upload the local clip poster as a YouTube custom thumbnail when possible.
+    pub youtube_upload_thumbnail: bool,
+    /// Pause buffering when a sensitive window is focused (browsers/banking/password managers).
+    pub privacy_mode: bool,
+    /// Optional PNG/JPEG drawn on the capture (bottom-right). Webcam PIP is a follow-up.
+    pub overlay_avatar_path: Option<PathBuf>,
+    /// Overlay size as percent of frame height (8–40).
+    pub overlay_size_percent: u32,
+    /// Center-crop capture to 9:16 (Shorts). Fully applied on Windows; macOS uses matching output size.
+    pub vertical_shorts_capture: bool,
 }
 
 fn default_save_dir() -> PathBuf {
@@ -63,6 +75,12 @@ impl Default for AppConfig {
             open_youtube_studio_after_upload: true,
             youtube_auto_upload: false,
             youtube_upload_privacy: "unlisted".to_owned(),
+            youtube_shorts_mode: "auto".to_owned(),
+            youtube_upload_thumbnail: true,
+            privacy_mode: false,
+            overlay_avatar_path: None,
+            overlay_size_percent: 18,
+            vertical_shorts_capture: false,
         }
     }
 }
@@ -100,10 +118,34 @@ impl AppConfig {
             "private" | "public" | "unlisted" => privacy,
             _ => "unlisted".to_owned(),
         };
+        let shorts = self.youtube_shorts_mode.trim().to_ascii_lowercase();
+        self.youtube_shorts_mode = match shorts.as_str() {
+            "off" | "always" | "auto" => shorts,
+            _ => "auto".to_owned(),
+        };
+        self.overlay_size_percent = self.overlay_size_percent.clamp(8, 40);
+        if let Some(path) = &self.overlay_avatar_path {
+            if path.as_os_str().is_empty() || !path.exists() {
+                self.overlay_avatar_path = None;
+            }
+        }
         self
     }
 
     pub fn needs_capture_restart(&self, old: &Self) -> bool {
-        self.source != old.source || self.capture != old.capture
+        self.source != old.source
+            || self.capture != old.capture
+            || self.overlay_avatar_path != old.overlay_avatar_path
+            || self.overlay_size_percent != old.overlay_size_percent
+            || self.vertical_shorts_capture != old.vertical_shorts_capture
+    }
+
+    /// Copy UI-level overlay / Shorts capture flags into the engine settings.
+    pub fn capture_for_engine(&self) -> CaptureSettings {
+        let mut capture = self.capture.clone();
+        capture.overlay_avatar_path = self.overlay_avatar_path.clone();
+        capture.overlay_size_percent = self.overlay_size_percent;
+        capture.vertical_shorts = self.vertical_shorts_capture;
+        capture
     }
 }

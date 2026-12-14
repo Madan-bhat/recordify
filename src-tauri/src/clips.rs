@@ -17,6 +17,11 @@ pub struct ClipInfo {
     pub modified_ms: u64,
     pub duration: Option<f64>,
     pub thumbnail: Option<String>,
+    /// YouTube video id when this clip was uploaded from Recordify.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub youtube_video_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub youtube_uploaded_at_ms: Option<u64>,
 }
 
 /// Durations keyed by path and modification time, so unchanged files aren't re-read.
@@ -37,6 +42,15 @@ pub fn is_clip(path: &Path) -> bool {
 }
 
 pub fn list(dir: &Path, thumbs: &Path, cache: &DurationCache) -> Vec<ClipInfo> {
+    list_with_uploads(dir, thumbs, cache, &std::collections::HashMap::new())
+}
+
+pub fn list_with_uploads(
+    dir: &Path,
+    thumbs: &Path,
+    cache: &DurationCache,
+    uploads: &std::collections::HashMap<String, crate::clip_meta::ClipUploadRecord>,
+) -> Vec<ClipInfo> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let _ = std::fs::create_dir_all(thumbs);
     let mut clips: Vec<(SystemTime, ClipInfo)> = entries
@@ -62,15 +76,19 @@ pub fn list(dir: &Path, thumbs: &Path, cache: &DurationCache) -> Vec<ClipInfo> {
             let thumb = thumbnail_path(thumbs, &path, modified);
             let thumbnail = (thumb.exists() || media::write_thumbnail(&path, &thumb, 480.0).is_ok())
                 .then(|| thumb.to_string_lossy().into_owned());
+            let path_str = path.to_string_lossy().into_owned();
+            let upload = uploads.get(&path_str);
             Some((
                 modified,
                 ClipInfo {
                     name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-                    path: path.to_string_lossy().into_owned(),
+                    path: path_str,
                     size: meta.len(),
                     modified_ms: modified.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
                     duration,
                     thumbnail,
+                    youtube_video_id: upload.map(|u| u.video_id.clone()),
+                    youtube_uploaded_at_ms: upload.map(|u| u.uploaded_at_ms),
                 },
             ))
         })

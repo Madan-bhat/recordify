@@ -32,6 +32,7 @@ export function ClipsView({
   const [selecting, setSelecting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
+  const [shareFor, setShareFor] = useState<string | null>(null);
   const filtered = useMemo(
     () => (clips ?? []).filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase())),
     [clips, query],
@@ -100,15 +101,9 @@ export function ClipsView({
     setBulkProgress(`0/${paths.length}`);
     try {
       const result = await api.youtubeUploadMany(paths, config.youtubeUploadPrivacy, config.openYoutubeStudioAfterUpload);
-      const skipped = result.skipped ?? 0;
-      const parts = [`Uploaded ${result.uploaded}`];
-      if (result.failed) parts.push(`failed ${result.failed}`);
-      if (skipped) parts.push(`skipped ${skipped}`);
-      const detail = result.stoppedReason ? ` — ${result.stoppedReason}` : "";
-      const firstError = result.items.find((i) => !i.ok && i.error && !i.error.startsWith("Skipped:"))?.error;
       toast({
-        text: `${parts.join(", ")}${detail}${!result.stoppedReason && firstError ? ` — ${firstError}` : ""}`,
-        isError: result.uploaded === 0,
+        text: result.stoppedReason ?? `Queued ${paths.length} clip${paths.length === 1 ? "" : "s"} for YouTube`,
+        isError: false,
       });
       setSelected(new Set());
       setSelecting(false);
@@ -120,17 +115,36 @@ export function ClipsView({
     }
   };
 
+  const share = async (clip: ClipInfo, target: "discord" | "drive") => {
+    setShareFor(null);
+    try {
+      const result = await api.shareClip(clip.path, target);
+      toast({ text: result.message, isError: false });
+    } catch (e) {
+      toast({ text: errorText(e), isError: true });
+    }
+  };
+
   return (
-    <div className="page">
-      <header className="page-header" data-tauri-drag-region>
-        <div data-tauri-drag-region>
+    <div className="page clips-page">
+      <header className="page-header clips-header">
+        <div>
           <h1>Clips</h1>
-          <p className="subtitle">
+          <p className="subtitle mono">
             {clips ? `${clips.length} clip${clips.length === 1 ? "" : "s"} · ${formatBytes(totalBytes)}` : "Loading…"}
           </p>
         </div>
         <div className="header-actions">
-          <input className="search" placeholder="Search clips" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div className="search-wrap">
+            <Icon name="clips" size={14} />
+            <input
+              className="search"
+              placeholder="Search clips"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search clips"
+            />
+          </div>
           {selecting ? (
             <>
               <button
@@ -141,10 +155,8 @@ export function ClipsView({
                 {allFilteredSelected ? "Deselect all" : "Select all"}
               </button>
               <button className="secondary" disabled={!selected.size || uploading} onClick={bulkUpload}>
-                <Icon name="youtube" size={16} />
-                {uploading
-                  ? `Uploading ${bulkProgress ?? "…"}`
-                  : `Upload ${selected.size || ""}`.trim()}
+                <Icon name="youtube" size={15} />
+                {uploading ? `Uploading ${bulkProgress ?? "…"}` : `Upload ${selected.size || ""}`.trim()}
               </button>
               <button
                 className="secondary"
@@ -165,10 +177,10 @@ export function ClipsView({
                 onClick={() => setSelecting(true)}
                 title="Select clips to upload to YouTube"
               >
-                <Icon name="youtube" size={16} /> Bulk upload
+                <Icon name="youtube" size={15} /> Bulk upload
               </button>
               <button className="secondary" onClick={() => api.openClipsFolder()}>
-                <Icon name="folder" size={16} /> Open Folder
+                <Icon name="folder" size={15} /> Open Folder
               </button>
             </>
           )}
@@ -178,7 +190,7 @@ export function ClipsView({
       {clips && clips.length === 0 ? (
         <div className="empty">
           <div className="empty-art">
-            <Icon name="clips" size={40} />
+            <Icon name="clips" size={28} />
           </div>
           <h2>No clips yet</h2>
           <p>
@@ -192,13 +204,13 @@ export function ClipsView({
           )}
         </div>
       ) : (
-        <div className="grid">
+        <div className="clip-grid">
           {filtered.map((clip) => {
             const isSelected = selected.has(clip.path);
             return (
               <article
                 key={clip.path}
-                className={`card ${selecting && isSelected ? "selected" : ""}`}
+                className={`clip-item ${selecting && isSelected ? "selected" : ""}`}
                 onClick={() => (selecting ? toggle(clip.path) : onOpen(clip))}
               >
                 <div className="thumb">
@@ -220,30 +232,61 @@ export function ClipsView({
                       <input type="checkbox" checked={isSelected} onChange={() => toggle(clip.path)} />
                     </label>
                   )}
-                  <span className="badge">{formatDuration(clip.duration)}</span>
+                  {clip.youtubeVideoId && (
+                    <span className="badge uploaded" title="Uploaded to YouTube">
+                      <Icon name="youtube" size={11} /> Uploaded
+                    </span>
+                  )}
                   {!selecting && (
                     <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-                      <button className="icon-button" title="Show in Finder" onClick={() => api.revealClip(clip.path)}>
-                        <Icon name="finder" size={15} />
+                      <button
+                        className="icon-button"
+                        title="Share"
+                        onClick={() => setShareFor((p) => (p === clip.path ? null : clip.path))}
+                      >
+                        <Icon name="folder" size={14} />
+                      </button>
+                      <button className="icon-button" title="Show in folder" onClick={() => api.revealClip(clip.path)}>
+                        <Icon name="finder" size={14} />
                       </button>
                       <button className="icon-button danger" title="Move to Trash" onClick={() => remove(clip)}>
-                        <Icon name="trash" size={15} />
+                        <Icon name="trash" size={14} />
                       </button>
+                    </div>
+                  )}
+                  {!selecting && shareFor === clip.path && (
+                    <div className="share-menu" onClick={(e) => e.stopPropagation()}>
+                      <button className="secondary" onClick={() => share(clip, "discord")}>
+                        Share to Discord
+                      </button>
+                      <button className="secondary" onClick={() => share(clip, "drive")}>
+                        Upload to Drive
+                      </button>
+                      {clip.youtubeVideoId && (
+                        <button className="secondary" onClick={() => api.youtubeOpenStudio(clip.youtubeVideoId!, false)}>
+                          Open on YouTube
+                        </button>
+                      )}
                     </div>
                   )}
                   {!selecting && (
                     <div className="play-overlay">
-                      <Icon name="play" size={26} />
+                      <span className="play-pill">
+                        <Icon name="play" size={20} />
+                      </span>
                     </div>
                   )}
                 </div>
-                <div className="card-body">
-                  <div className="card-title" title={clip.name}>
-                    {clip.name}
+                <div className="clip-meta-row">
+                  <div className="clip-text">
+                    <div className="card-title" title={clip.name}>
+                      {clip.name}
+                    </div>
+                    <div className="card-meta">
+                      {formatRelative(clip.modifiedMs)} · {formatBytes(clip.size)}
+                    </div>
                   </div>
-                  <div className="card-meta">
-                    {formatRelative(clip.modifiedMs)} · {formatBytes(clip.size)}
-                  </div>
+                  <span className="clip-duration mono">{formatDuration(clip.duration)}</span>
                 </div>
               </article>
             );

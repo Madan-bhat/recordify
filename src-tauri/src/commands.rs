@@ -74,6 +74,7 @@ pub fn save_clip(controller: Ctl) {
 
 #[tauri::command]
 pub async fn list_clips(
+    app: AppHandle,
     controller: Ctl<'_>,
     cache: State<'_, Arc<DurationCache>>,
 ) -> Result<Vec<ClipInfo>, String> {
@@ -82,13 +83,15 @@ pub async fn list_clips(
     controller.allow_media_dir(&dir);
     controller.allow_media_dir(&thumbs);
     let cache = cache.inner().clone();
-    blocking(move || clips::list(&dir, &thumbs, &cache)).await
+    let uploads = crate::clip_meta::all_uploads(&app);
+    blocking(move || clips::list_with_uploads(&dir, &thumbs, &cache, &uploads)).await
 }
 
 #[tauri::command]
 pub fn delete_clip(app: AppHandle, controller: Ctl, path: String) -> Result<(), String> {
     let path = clips::resolve_in(&controller.clips_dir(), &path)?;
     media::move_to_trash(&path).map_err(|e| e.message)?;
+    crate::clip_meta::remove_path(&app, &path);
     let _ = app.emit("clips-changed", ());
     Ok(())
 }
@@ -104,6 +107,7 @@ pub fn rename_clip(app: AppHandle, controller: Ctl, path: String, name: String) 
     let dir = path.parent().ok_or("Invalid path.")?;
     let target = clips::unique_path(dir, &name, &ext);
     std::fs::rename(&path, &target).map_err(|e| format!("Rename failed: {e}"))?;
+    crate::clip_meta::rename_path(&app, &path, &target);
     let _ = app.emit("clips-changed", ());
     Ok(target.to_string_lossy().into_owned())
 }
@@ -235,6 +239,8 @@ pub async fn youtube_upload(
     request: crate::youtube::YoutubeUploadRequest,
 ) -> Result<crate::youtube::YoutubeUploadResult, String> {
     let open_studio = request.open_studio;
+    let source_path = request.path.clone();
+    let thumb = request.thumbnail_path.clone();
     let ctl = controller.inner().clone();
     let app_for_upload = app.clone();
     let (video_id, path) = blocking(move || {
@@ -247,6 +253,13 @@ pub async fn youtube_upload(
             request.privacy,
             &request.tags,
         )?;
+        if let Some(thumb_path) = thumb.as_ref().map(std::path::PathBuf::from) {
+            if thumb_path.is_file() {
+                if let Err(e) = crate::youtube::set_thumbnail(&app_for_upload, &video_id, &thumb_path) {
+                    log::warn!("custom thumbnail failed: {e}");
+                }
+            }
+        }
         Ok::<_, String>((video_id, path))
     })
     .await??;
@@ -256,6 +269,9 @@ pub async fn youtube_upload(
     if open_studio {
         let _ = crate::youtube::open_url(&studio_url);
     }
+    // Prefer the original clip path for the uploaded badge.
+    let record_path = clips::resolve_in(&controller.clips_dir(), &source_path).unwrap_or(path.clone());
+    crate::clip_meta::record_upload(&app, &record_path, &video_id);
     let _ = app.emit("clips-changed", ());
     Ok(crate::youtube::YoutubeUploadResult {
         video_id,
@@ -273,17 +289,80 @@ pub async fn youtube_upload_many(
     privacy: Option<String>,
     open_studio: Option<bool>,
 ) -> Result<crate::youtube::YoutubeBulkResult, String> {
+    let _ = open_studio;
     let ctl = controller.inner().clone();
+    let config = ctl.config();
+    let privacy_owned = privacy.unwrap_or_else(|| config.youtube_upload_privacy.clone());
+    let shorts = config.youtube_shorts_mode.clone();
+    let use_thumb = config.youtube_upload_thumbnail;
     let app_for_upload = app.clone();
-    let privacy_owned = privacy.unwrap_or_else(|| ctl.config().youtube_upload_privacy.clone());
-    let privacy = crate::youtube::YoutubePrivacy::parse(&privacy_owned);
-    let open_studio = open_studio.unwrap_or(false);
-    let result = blocking(move || {
-        crate::youtube::upload_many(&app_for_upload, &ctl, &paths, privacy, open_studio)
+    let added = blocking(move || {
+        crate::youtube::queue::enqueue_paths(
+            &app_for_upload,
+            &ctl,
+            &paths,
+            &privacy_owned,
+            &shorts,
+            use_thumb,
+        )
     })
     .await??;
-    let _ = app.emit("clips-changed", ());
-    Ok(result)
+    Ok(crate::youtube::YoutubeBulkResult {
+        uploaded: 0,
+        failed: 0,
+        skipped: 0,
+        items: Vec::new(),
+        stopped_reason: Some(format!("Queued {added} clip(s). Uploads continue in the background.")),
+    })
+}
+
+#[tauri::command]
+pub fn youtube_queue(app: AppHandle) -> crate::youtube::queue::QueueSnapshot {
+    crate::youtube::queue::snapshot(&app)
+}
+
+#[tauri::command]
+pub fn youtube_queue_retry(app: AppHandle) -> u32 {
+    crate::youtube::queue::retry_failed(&app)
+}
+
+#[tauri::command]
+pub fn youtube_queue_clear_finished(app: AppHandle) {
+    crate::youtube::queue::clear_finished(&app);
+}
+
+#[tauri::command]
+pub fn suggest_youtube_title(
+    controller: Ctl,
+    path: String,
+    shorts: Option<bool>,
+) -> Result<String, String> {
+    let resolved = clips::resolve_in(&controller.clips_dir(), &path)?;
+    let stem = resolved
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Clip".into());
+    let duration = recordify_platform::media::duration(&resolved);
+    let config = controller.config();
+    let mode = if shorts == Some(true) {
+        "always"
+    } else if shorts == Some(false) {
+        "off"
+    } else {
+        config.youtube_shorts_mode.as_str()
+    };
+    Ok(crate::youtube::auto_title(&stem, duration, mode))
+}
+
+#[tauri::command]
+pub async fn share_clip(
+    app: AppHandle,
+    controller: Ctl<'_>,
+    path: String,
+    target: crate::share::ShareTarget,
+) -> Result<crate::share::ShareResult, String> {
+    let ctl = controller.inner().clone();
+    blocking(move || crate::share::share_clip(&app, &ctl, &path, target)).await?
 }
 
 #[tauri::command]

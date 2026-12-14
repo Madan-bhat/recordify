@@ -4,8 +4,11 @@
 //! from Settings / the editor. After upload we can open the video in YouTube Studio.
 
 mod credentials;
-mod oauth;
-mod tokens;
+pub mod oauth;
+pub mod queue;
+mod thumbnail;
+mod titles;
+pub mod tokens;
 mod upload;
 
 use std::path::PathBuf;
@@ -18,6 +21,8 @@ use crate::controller::{Controller, Toast};
 
 pub use credentials::is_configured;
 pub use oauth::connect;
+pub use thumbnail::set_thumbnail;
+pub use titles::auto_title;
 pub use tokens::{clear_tokens, load_tokens, token_path};
 pub use upload::{upload_video, UploadProgress, YoutubePrivacy};
 use upload::{is_auth_error, is_quota_or_limit_error, is_transient_error};
@@ -26,7 +31,10 @@ const YOUTUBE_UPLOAD_SCOPE: &str = "https://www.googleapis.com/auth/youtube.uplo
 const YOUTUBE_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/youtube.readonly";
 
 pub fn scopes() -> String {
-    format!("{YOUTUBE_UPLOAD_SCOPE} {YOUTUBE_READONLY_SCOPE}")
+    format!(
+        "{YOUTUBE_UPLOAD_SCOPE} {YOUTUBE_READONLY_SCOPE} {}",
+        crate::share::drive_scope()
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +59,12 @@ pub struct YoutubeUploadRequest {
     pub trim_start: Option<f64>,
     pub trim_end: Option<f64>,
     pub trim_mode: Option<String>,
+    /// Optional local image to set as the YouTube custom thumbnail after upload.
+    #[serde(default)]
+    pub thumbnail_path: Option<String>,
+    /// Prefer Shorts title/description when the clip (or trim) is short enough.
+    #[serde(default)]
+    pub shorts: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,13 +133,15 @@ pub fn open_url(url: &str) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Background upload after a local save. Skips quietly if YouTube isn't connected.
+/// Enqueue a background upload after a local save (persistent queue).
 pub fn auto_upload_saved_clip(
     app: &AppHandle,
     path: &PathBuf,
-    title: &str,
+    _filename: &str,
     privacy: &str,
-    open_studio: bool,
+    shorts_mode: &str,
+    duration_secs: Option<f64>,
+    thumbnail_path: Option<PathBuf>,
 ) {
     if !status(app).connected {
         let _ = app.emit(
@@ -137,49 +153,38 @@ pub fn auto_upload_saved_clip(
         );
         return;
     }
-    let app = app.clone();
-    let path = path.clone();
-    let title = title
-        .trim_end_matches(".mp4")
-        .trim_end_matches(".MP4")
-        .to_owned();
-    let privacy = YoutubePrivacy::parse(privacy);
-    std::thread::Builder::new()
-        .name("recordify-yt-auto".into())
-        .spawn(move || {
+    match queue::enqueue(
+        app,
+        queue::EnqueueRequest {
+            path: path.clone(),
+            title: None,
+            description: None,
+            privacy: privacy.to_owned(),
+            tags: Vec::new(),
+            thumbnail_path,
+            duration_secs,
+            shorts_mode: shorts_mode.to_owned(),
+        },
+    ) {
+        Ok(item) => {
             let _ = app.emit(
                 "toast",
                 Toast {
-                    text: format!("Uploading “{title}” to YouTube…"),
+                    text: format!("Queued “{}” for YouTube", item.title),
                     is_error: false,
                 },
             );
-            match upload_video(&app, &path, &title, "", privacy, &[]) {
-                Ok(video_id) => {
-                    let studio = studio_edit_url(&video_id);
-                    if open_studio {
-                        let _ = open_url(&studio);
-                    }
-                    let _ = app.emit(
-                        "toast",
-                        Toast {
-                            text: format!("Uploaded “{title}” to YouTube"),
-                            is_error: false,
-                        },
-                    );
-                }
-                Err(e) => {
-                    let _ = app.emit(
-                        "toast",
-                        Toast {
-                            text: e,
-                            is_error: true,
-                        },
-                    );
-                }
-            }
-        })
-        .ok();
+        }
+        Err(e) => {
+            let _ = app.emit(
+                "toast",
+                Toast {
+                    text: e,
+                    is_error: true,
+                },
+            );
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +207,7 @@ pub struct YoutubeBulkResult {
     pub stopped_reason: Option<String>,
 }
 
+#[allow(dead_code)]
 pub fn upload_many(
     app: &AppHandle,
     controller: &Controller,

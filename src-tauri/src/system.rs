@@ -67,6 +67,107 @@ pub fn observe_sleep_and_lock(controller: &std::sync::Arc<crate::controller::Con
     let _ = controller;
 }
 
+const PRIVACY_KEYWORDS: &[&str] = &[
+    "bank",
+    "chase",
+    "wellsfargo",
+    "paypal",
+    "venmo",
+    "password",
+    "1password",
+    "bitwarden",
+    "lastpass",
+    "keeper",
+    "signin",
+    "sign in",
+    "log in",
+    "login",
+    "account.google",
+    "accounts.google",
+    "id.me",
+    "okta",
+    "auth0",
+    "banking",
+    "wallet",
+];
+
+fn is_sensitive_focus(title: &str, bundle_or_exe: &str) -> bool {
+    let hay = format!("{title} {bundle_or_exe}").to_ascii_lowercase();
+    PRIVACY_KEYWORDS.iter().any(|k| hay.contains(k))
+}
+
+/// Poll the focused app and pause capture when privacy mode matches sensitive windows.
+pub fn observe_privacy_focus(controller: &std::sync::Arc<crate::controller::Controller>) {
+    let controller = controller.clone();
+    std::thread::Builder::new()
+        .name("recordify-privacy".into())
+        .spawn(move || {
+            let mut paused_for_privacy = false;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(900));
+                if !controller.config().privacy_mode {
+                    if paused_for_privacy {
+                        paused_for_privacy = false;
+                        controller.resume();
+                    }
+                    continue;
+                }
+                let (title, identity) = foreground_app();
+                let sensitive = is_sensitive_focus(&title, &identity);
+                if sensitive && !paused_for_privacy {
+                    paused_for_privacy = true;
+                    controller.pause("Privacy mode — sensitive window focused.");
+                } else if !sensitive && paused_for_privacy {
+                    paused_for_privacy = false;
+                    controller.resume();
+                }
+            }
+        })
+        .ok();
+}
+
+fn foreground_app() -> (String, String) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSWorkspace;
+        let workspace = NSWorkspace::sharedWorkspace();
+        let Some(app) = workspace.frontmostApplication() else {
+            return (String::new(), String::new());
+        };
+        let title = app.localizedName().map(|s| s.to_string()).unwrap_or_default();
+        let bundle = app.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
+        return (title, bundle);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> isize;
+            fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+        }
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd == 0 {
+            return (String::new(), String::new());
+        }
+        let mut buf = [0u16; 512];
+        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        let title = if len > 0 {
+            OsString::from_wide(&buf[..len as usize])
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            String::new()
+        };
+        return (title, String::new());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        (String::new(), String::new())
+    }
+}
+
 /// Local time as `yyyy-mm-dd at HH.MM.SS`.
 pub fn local_timestamp() -> String {
     #[cfg(not(windows))]

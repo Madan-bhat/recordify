@@ -25,6 +25,9 @@ export type Platform = "macos" | "windows" | "linux";
 
 export type YoutubePrivacy = "private" | "unlisted" | "public";
 
+export type YoutubeShortsMode = "off" | "auto" | "always";
+export type ShareTarget = "discord" | "drive";
+
 export interface AppConfig {
   capture: CaptureSettings;
   source: CaptureSource | null;
@@ -36,6 +39,12 @@ export interface AppConfig {
   openYoutubeStudioAfterUpload: boolean;
   youtubeAutoUpload: boolean;
   youtubeUploadPrivacy: YoutubePrivacy;
+  youtubeShortsMode: YoutubeShortsMode;
+  youtubeUploadThumbnail: boolean;
+  privacyMode: boolean;
+  overlayAvatarPath: string | null;
+  overlaySizePercent: number;
+  verticalShortsCapture: boolean;
 }
 
 export interface YoutubeStatus {
@@ -55,6 +64,36 @@ export interface YoutubeUploadRequest {
   trimStart?: number | null;
   trimEnd?: number | null;
   trimMode?: TrimMode | null;
+  thumbnailPath?: string | null;
+  shorts?: boolean | null;
+}
+
+export interface YoutubeQueueItem {
+  id: string;
+  path: string;
+  title: string;
+  description: string;
+  privacy: string;
+  tags: string[];
+  thumbnailPath: string | null;
+  status: "pending" | "uploading" | "done" | "failed";
+  videoId: string | null;
+  error: string | null;
+  attempts: number;
+  createdMs: number;
+}
+
+export interface YoutubeQueueSnapshot {
+  pending: number;
+  uploading: number;
+  failed: number;
+  items: YoutubeQueueItem[];
+}
+
+export interface ShareResult {
+  target: ShareTarget;
+  message: string;
+  url: string | null;
 }
 
 export interface YoutubeUploadResult {
@@ -91,6 +130,15 @@ export interface CaptureInfo {
   sourceLabel: string;
 }
 
+export interface CaptureHealth {
+  targetFps: number;
+  resolution: string | null;
+  encoder: string | null;
+  bitrateMbps: number | null;
+  privacyPaused: boolean;
+  queuePending: number;
+}
+
 export interface StatusSnapshot {
   status: Status;
   info: CaptureInfo | null;
@@ -100,6 +148,7 @@ export interface StatusSnapshot {
   hotkey: string;
   hotkeyRegistered: boolean;
   memoryEstimateBytes: number;
+  health: CaptureHealth;
 }
 
 export interface SourceOption {
@@ -120,6 +169,8 @@ export interface ClipInfo {
   modifiedMs: number;
   duration: number | null;
   thumbnail: string | null;
+  youtubeVideoId?: string | null;
+  youtubeUploadedAtMs?: number | null;
 }
 
 export interface Permissions {
@@ -162,6 +213,12 @@ export const api = {
     invoke<YoutubeBulkResult>("youtube_upload_many", { paths, privacy, openStudio }),
   youtubeOpenStudio: (videoId: string, editor = false) =>
     invoke<void>("youtube_open_studio", { videoId, editor }),
+  youtubeQueue: () => invoke<YoutubeQueueSnapshot>("youtube_queue"),
+  youtubeQueueRetry: () => invoke<number>("youtube_queue_retry"),
+  youtubeQueueClearFinished: () => invoke<void>("youtube_queue_clear_finished"),
+  suggestYoutubeTitle: (path: string, shorts?: boolean | null) =>
+    invoke<string>("suggest_youtube_title", { path, shorts }),
+  shareClip: (path: string, target: ShareTarget) => invoke<ShareResult>("share_clip", { path, target }),
 };
 
 export const fileUrl = (path: string) =>

@@ -1,6 +1,16 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, AppConfig, CaptureSettings, Permissions, Platform, StatusSnapshot, YoutubeStatus, errorText } from "../api";
+import {
+  api,
+  AppConfig,
+  CaptureSettings,
+  Permissions,
+  Platform,
+  StatusSnapshot,
+  YoutubeShortsMode,
+  YoutubeStatus,
+  errorText,
+} from "../api";
 import { formatBytes } from "../format";
 import { HotkeyRecorder, Icon, Row, Segmented, SourcePicker, Toggle } from "./ui";
 
@@ -271,13 +281,135 @@ export function SettingsView({
           </Row>
           <Row
             title="Open Studio after upload"
-            detail="After uploading, open the video in YouTube Studio so you can finish titles, thumbnails, and cuts there."
+            detail="After uploading from the editor, open the video in YouTube Studio."
           >
             <Toggle
               checked={config.openYoutubeStudioAfterUpload}
               onChange={(v) => updateConfig((cfg) => ({ ...cfg, openYoutubeStudioAfterUpload: v }))}
             />
           </Row>
+          <Row
+            title="Shorts titles"
+            detail="Auto adds #Shorts when the clip is 60 seconds or shorter. Same daily upload quota as regular videos."
+          >
+            <Segmented
+              value={config.youtubeShortsMode}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, youtubeShortsMode: v as YoutubeShortsMode }))}
+              options={[
+                { value: "off", label: "Off" },
+                { value: "auto", label: "Auto" },
+                { value: "always", label: "Always" },
+              ]}
+            />
+          </Row>
+          <Row
+            title="Upload clip thumbnail"
+            detail="After each upload, try to set the local poster as the YouTube custom thumbnail (verified channels)."
+          >
+            <Toggle
+              checked={config.youtubeUploadThumbnail}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, youtubeUploadThumbnail: v }))}
+            />
+          </Row>
+          {(status.health.queuePending > 0 || status.health.queuePending === 0) && (
+            <Row
+              title="Upload queue"
+              detail={
+                status.health.queuePending > 0
+                  ? `${status.health.queuePending} clip(s) waiting or uploading. Survives relaunch.`
+                  : "Bulk and auto-upload go through a persistent queue."
+              }
+            >
+              <div className="button-row">
+                <button
+                  className="secondary"
+                  onClick={async () => {
+                    try {
+                      await api.youtubeQueueRetry();
+                    } catch (e) {
+                      onError(errorText(e));
+                    }
+                  }}
+                >
+                  Retry failed
+                </button>
+                <button className="secondary" onClick={() => api.youtubeQueueClearFinished()}>
+                  Clear finished
+                </button>
+              </div>
+            </Row>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h2>Privacy & overlay</h2>
+        <div className="group">
+          <Row
+            title="Privacy mode"
+            detail="Pause buffering when a banking, password-manager, or sign-in window is focused."
+          >
+            <Toggle
+              checked={config.privacyMode}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, privacyMode: v }))}
+            />
+          </Row>
+          <Row
+            title="Capture for Shorts (9:16)"
+            detail="Center-crops the buffer to vertical. Best with Shorts titles set to Auto or Always."
+          >
+            <Toggle
+              checked={config.verticalShortsCapture}
+              onChange={(v) => updateConfig((cfg) => ({ ...cfg, verticalShortsCapture: v }))}
+            />
+          </Row>
+          <Row
+            title="Avatar overlay"
+            detail="PNG/JPEG drawn on each frame (bottom-right, Windows). Webcam picture-in-picture is next."
+          >
+            <div className="button-row">
+              <button
+                className="secondary"
+                onClick={async () => {
+                  const picked = await open({
+                    multiple: false,
+                    filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp"] }],
+                    title: "Choose an avatar image",
+                  });
+                  if (typeof picked === "string") {
+                    updateConfig((cfg) => ({ ...cfg, overlayAvatarPath: picked }));
+                  }
+                }}
+              >
+                {config.overlayAvatarPath ? "Change…" : "Choose…"}
+              </button>
+              {config.overlayAvatarPath && (
+                <button
+                  className="secondary"
+                  onClick={() => updateConfig((cfg) => ({ ...cfg, overlayAvatarPath: null }))}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </Row>
+          {config.overlayAvatarPath && (
+            <Row title="Overlay size" detail={<span className="path">{config.overlayAvatarPath}</span>}>
+              <div className="slider">
+                <input
+                  type="range"
+                  min={8}
+                  max={40}
+                  step={1}
+                  value={config.overlaySizePercent}
+                  onChange={(e) =>
+                    updateConfig((cfg) => ({ ...cfg, overlaySizePercent: Number(e.target.value) }))
+                  }
+                />
+                <span className="slider-value">{config.overlaySizePercent}%</span>
+              </div>
+            </Row>
+          )}
         </div>
       </section>
 

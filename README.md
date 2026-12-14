@@ -91,7 +91,7 @@ CI builds an NSIS installer for Windows. It is **unsigned** unless you add these
 | `WINDOWS_CERTIFICATE` | Base64-encoded `.pfx` (`certutil -encode cert.pfx -` / `base64 -i cert.pfx`) |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Export password for that `.pfx` |
 
-Without a real OV/EV code-signing certificate, Windows SmartScreen will warn on download. Signing cannot be faked in CI.
+Without a real OV/EV code-signing certificate, Windows SmartScreen will warn on download. Signing cannot be faked in CI. To ship a trusted installer: buy an Authenticode cert (OV/EV), export a password-protected `.pfx`, base64-encode it into `WINDOWS_CERTIFICATE`, set `WINDOWS_CERTIFICATE_PASSWORD`, and re-run the Windows CI job / tag a release.
 
 **If Windows says it “won’t open”:** on the SmartScreen dialog choose **More info → Run anyway**. After install, look for the red Recordify icon in the system tray (taskbar overflow `^`); left-click opens the window. The installer embeds the WebView2 bootstrapper for machines that don’t already have Edge WebView2.
 
@@ -107,6 +107,10 @@ Without a real OV/EV code-signing certificate, Windows SmartScreen will warn on 
 4. Add repo secrets `RECORDIFY_YOUTUBE_CLIENT_ID` and `RECORDIFY_YOUTUBE_CLIENT_SECRET` so CI release builds bake them in. For local `tauri dev` / `tauri build`, export the same env vars.
 
 Tokens are stored locally as `youtube_tokens.json`. Capture still never leaves the machine until the user uploads.
+
+**Upload extras in the app:** persistent upload queue (bulk + auto-upload), uploaded badge on clips, smarter auto titles, Shorts `#Shorts` titles, optional custom thumbnail upload, Discord reveal/share, and Google Drive upload (`drive.file` scope — sign out/in once after updating to grant it).
+
+**Shorts / overlay:** Settings → **Capture for Shorts (9:16)** center-crops the buffer (Windows pixel crop; macOS `sourceRect`). **Avatar overlay** composites a PNG/JPEG onto Windows frames (bottom-right). Webcam PIP is still next.
 
 ## Known limitations
 
