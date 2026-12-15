@@ -186,7 +186,7 @@ fn run_capture(
             }
 
             if let Some(chunk) = chunk {
-                if let Ok(mut shared) = shared.lock() {
+                if let Ok(shared) = shared.lock() {
                     shared.buffer.push_audio(chunk, source);
                 }
             }

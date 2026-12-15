@@ -5,7 +5,7 @@ use std::mem::ManuallyDrop;
 use recordify_core::{CaptureError, EncodedFrame, VideoCodec};
 use windows::core::{Interface, GUID, VARIANT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_ADAPTER_DESC1;
+use windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1;
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High, ICodecAPI, IMF2DBuffer, IMFActivate,
     IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFTransform, MFCreateAttributes,
