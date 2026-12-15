@@ -1,6 +1,8 @@
 mod audio;
 mod capture;
 mod encode;
+mod gpu_convert;
+mod hw_encode;
 mod sources;
 
 pub use audio::probe_microphone;

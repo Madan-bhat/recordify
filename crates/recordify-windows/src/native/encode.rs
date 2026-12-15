@@ -21,7 +21,7 @@ impl SoftEncoder {
         let api = OpenH264API::from_source();
         // Keep ScreenContentRealTime + Bitrate RC — Timestamp/NonRealTime/High-profile combos
         // return cmResultSuccess failures on encode_at for many resolutions.
-        // Soft OpenH264 also gets unreliable above ~25 Mbps.
+        // Soft OpenH264 gets unreliable above ~25 Mbps (HW MF path uses full bitrate).
         let (complexity, qp) = match quality {
             VideoQuality::Low => (Complexity::Low, QpRange::new(18, 42)),
             VideoQuality::Medium => (Complexity::Medium, QpRange::new(12, 36)),

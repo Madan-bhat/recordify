@@ -3,22 +3,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recordify_core::{
-    codes, AudioSource, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource,
-    ClipPlan, EncodedFrame, EventHandler, ReplayBuffer, VideoQuality,
+    codes, AudioSource, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings,
+    CaptureSource, ClipPlan, EncodedFrame, EventHandler, ReplayBuffer, VideoQuality,
 };
 use windows::core::Interface;
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
-    D3D11_USAGE_STAGING,
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_ADAPTER_DESC1;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_ACCESS_LOST,
-    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
+    IDXGIResource, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
 use super::encode::SoftEncoder;
+use super::gpu_convert::GpuConverter;
+use super::hw_encode::{HwEncoder, HwEvent};
 use super::sources;
 
 pub type VideoSample = EncodedFrame;
@@ -38,6 +44,7 @@ pub struct CaptureEngine {
     shared: Arc<Mutex<Shared>>,
     running: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    hardware_encoder: Arc<AtomicBool>,
 }
 
 impl CaptureEngine {
@@ -50,6 +57,7 @@ impl CaptureEngine {
             })),
             running: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
+            hardware_encoder: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -65,10 +73,15 @@ impl CaptureEngine {
         self.shared.lock().unwrap().buffer.stats()
     }
 
-    pub fn start(&self, source: Option<&CaptureSource>, settings: &CaptureSettings) -> Result<CaptureInfo, CaptureError> {
+    pub fn start(
+        &self,
+        source: Option<&CaptureSource>,
+        settings: &CaptureSettings,
+    ) -> Result<CaptureInfo, CaptureError> {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         self.stop();
         self.stop.store(false, Ordering::SeqCst);
+        self.hardware_encoder.store(false, Ordering::SeqCst);
 
         let (label, monitor_index) = resolve_source(source)?;
         let (width, height) = display_size(monitor_index)?;
@@ -84,6 +97,7 @@ impl CaptureEngine {
         let shared = self.shared.clone();
         let running = self.running.clone();
         let stop = self.stop.clone();
+        let hw_flag = self.hardware_encoder.clone();
         let fps = settings.frames_per_second.max(1);
         let quality = settings.quality;
         let vertical = settings.vertical_shorts;
@@ -100,7 +114,9 @@ impl CaptureEngine {
             }
         }
         if settings.capture_microphone {
-            if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::Microphone) {
+            if let Err(e) =
+                super::audio::spawn(shared.clone(), stop.clone(), AudioSource::Microphone)
+            {
                 log::warn!("microphone: {e}");
             }
         }
@@ -112,6 +128,7 @@ impl CaptureEngine {
                 let result = run_loop(
                     shared.clone(),
                     stop.clone(),
+                    hw_flag,
                     monitor_index,
                     out_w,
                     out_h,
@@ -132,7 +149,16 @@ impl CaptureEngine {
             })
             .map_err(|e| CaptureError::new(e.to_string()))?;
 
-        std::thread::sleep(Duration::from_millis(50));
+        // Give the capture thread a moment to pick HW vs soft.
+        for _ in 0..40 {
+            if self.hardware_encoder.load(Ordering::SeqCst) {
+                break;
+            }
+            if !self.running.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
         if !self.running.load(Ordering::SeqCst) {
             self.stop.store(true, Ordering::SeqCst);
             return Err(CaptureError::new("Capture failed to start."));
@@ -142,7 +168,7 @@ impl CaptureEngine {
             width: out_w,
             height: out_h,
             bitrate,
-            hardware_encoder: false,
+            hardware_encoder: self.hardware_encoder.load(Ordering::SeqCst),
             source_label: label,
         })
     }
@@ -166,11 +192,9 @@ impl CaptureEngine {
 }
 
 fn resolve_source(source: Option<&CaptureSource>) -> Result<(String, u32), CaptureError> {
-    // Displays only — avoid EnumWindows during start (can stall if a window is hung).
     let displays = sources::list_displays()?;
     match source {
         Some(CaptureSource::Window { title, .. }) => {
-            // Window duplication via WGC is a follow-up; fall back to primary display.
             let label = title.clone().unwrap_or_else(|| "Window".into());
             Ok((format!("{label} (display)"), 0))
         }
@@ -184,9 +208,14 @@ fn resolve_source(source: Option<&CaptureSource>) -> Result<(String, u32), Captu
                 .ok_or_else(|| CaptureError::new("No displays are available to capture."))?;
             Ok((name, index))
         }
-        Some(CaptureSource::Portal { .. }) => Err(CaptureError::new("Portal sources aren't used on Windows.")),
+        Some(CaptureSource::Portal { .. }) => {
+            Err(CaptureError::new("Portal sources aren't used on Windows."))
+        }
         None => {
-            let name = displays.first().map(|d| d.name.clone()).unwrap_or_else(|| "Primary Display".into());
+            let name = displays
+                .first()
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Primary Display".into());
             Ok((name, 0))
         }
     }
@@ -199,7 +228,6 @@ fn display_size(monitor_index: u32) -> Result<(u32, u32), CaptureError> {
             return Ok((w.max(2), h.max(2)));
         }
     }
-    // Never use GetClientRect(null) — that returns 0×0 and collapses output to 2×2.
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
     let w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(2) as u32;
     let h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(2) as u32;
@@ -211,7 +239,83 @@ fn parse_wh(detail: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-fn d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
+struct OutputSel {
+    adapter: IDXGIAdapter1,
+    output: IDXGIOutput1,
+    width: u32,
+    height: u32,
+    desc: DXGI_ADAPTER_DESC1,
+}
+
+fn pick_output(monitor_index: u32) -> Result<OutputSel, CaptureError> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()
+            .map_err(|e| CaptureError::new(format!("DXGI factory failed: {e}")))?;
+        let mut outputs = Vec::new();
+        let mut a = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters1(a) {
+            let desc = adapter
+                .GetDesc1()
+                .map_err(|e| CaptureError::new(format!("adapter desc: {e}")))?;
+            let mut o = 0u32;
+            while let Ok(out) = adapter.EnumOutputs(o) {
+                o += 1;
+                let Ok(od) = out.GetDesc() else { continue };
+                if !od.AttachedToDesktop.as_bool() {
+                    continue;
+                }
+                let r = od.DesktopCoordinates;
+                let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+                let Ok(out1) = out.cast::<IDXGIOutput1>() else { continue };
+                outputs.push(OutputSel {
+                    adapter: adapter.clone(),
+                    output: out1,
+                    width: w.max(2),
+                    height: h.max(2),
+                    desc,
+                });
+            }
+            a += 1;
+        }
+        if outputs.is_empty() {
+            return Err(CaptureError::with_code(
+                codes::NO_CAPTURE_SOURCE,
+                "No displays are available to capture.",
+            ));
+        }
+        let idx = (monitor_index as usize).min(outputs.len() - 1);
+        Ok(outputs.swap_remove(idx))
+    }
+}
+
+fn d3d_on_adapter(
+    adapter: &IDXGIAdapter1,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
+    let mut device = None;
+    let mut context = None;
+    unsafe {
+        D3D11CreateDevice(
+            adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            None,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(|e| CaptureError::new(format!("Couldn't create a D3D11 device: {e}")))?;
+    let device = device.ok_or_else(|| CaptureError::new("No D3D11 device"))?;
+    let context = context.ok_or_else(|| CaptureError::new("No D3D11 context"))?;
+    if let Ok(mt) = device.cast::<ID3D11Multithread>() {
+        let _ = unsafe { mt.SetMultithreadProtected(true) };
+    }
+    Ok((device, context))
+}
+
+fn d3d_device_fallback() -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
     let mut device = None;
     let mut context = None;
     unsafe {
@@ -231,18 +335,202 @@ fn d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
     Ok((device.unwrap(), context.unwrap()))
 }
 
-fn duplicate_output(device: &ID3D11Device, monitor_index: u32) -> Result<IDXGIOutputDuplication, CaptureError> {
+fn duplicate_on(
+    device: &ID3D11Device,
+    output: &IDXGIOutput1,
+) -> Result<IDXGIOutputDuplication, CaptureError> {
+    unsafe { output.DuplicateOutput(device) }.map_err(|e| {
+        CaptureError::new(format!(
+            "Desktop duplication failed: {e}. Is another capture tool running?"
+        ))
+    })
+}
+
+fn duplicate_output_legacy(
+    device: &ID3D11Device,
+    monitor_index: u32,
+) -> Result<IDXGIOutputDuplication, CaptureError> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }
         .map_err(|e| CaptureError::new(format!("DXGI factory failed: {e}")))?;
-    let adapter = unsafe { factory.EnumAdapters1(0) }.map_err(|_| CaptureError::new("No GPU adapter found."))?;
-    let output = unsafe { adapter.EnumOutputs(monitor_index) }
-        .map_err(|_| CaptureError::with_code(codes::NO_CAPTURE_SOURCE, "The selected display isn't available."))?;
-    let output1: IDXGIOutput1 = output.cast().map_err(|e| CaptureError::new(format!("DXGI output failed: {e}")))?;
-    unsafe { output1.DuplicateOutput(device) }
-        .map_err(|e| CaptureError::new(format!("Desktop duplication failed: {e}. Is another capture tool running?")))
+    let adapter = unsafe { factory.EnumAdapters1(0) }
+        .map_err(|_| CaptureError::new("No GPU adapter found."))?;
+    let output = unsafe { adapter.EnumOutputs(monitor_index) }.map_err(|_| {
+        CaptureError::with_code(codes::NO_CAPTURE_SOURCE, "The selected display isn't available.")
+    })?;
+    let output1: IDXGIOutput1 = output
+        .cast()
+        .map_err(|e| CaptureError::new(format!("DXGI output failed: {e}")))?;
+    unsafe { output1.DuplicateOutput(device) }.map_err(|e| {
+        CaptureError::new(format!(
+            "Desktop duplication failed: {e}. Is another capture tool running?"
+        ))
+    })
 }
 
 fn run_loop(
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+    hw_flag: Arc<AtomicBool>,
+    monitor_index: u32,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
+    bitrate: u32,
+    quality: VideoQuality,
+    vertical: bool,
+    overlay_path: Option<std::path::PathBuf>,
+    overlay_pct: u32,
+) -> Result<(), CaptureError> {
+    match try_hw_loop(
+        shared.clone(),
+        stop.clone(),
+        hw_flag.clone(),
+        monitor_index,
+        out_w,
+        out_h,
+        fps,
+        bitrate,
+        vertical,
+    ) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            log::warn!("hardware capture unavailable ({e}) — falling back to OpenH264");
+            hw_flag.store(false, Ordering::SeqCst);
+            run_soft_loop(
+                shared,
+                stop,
+                monitor_index,
+                out_w,
+                out_h,
+                fps,
+                bitrate,
+                quality,
+                vertical,
+                overlay_path,
+                overlay_pct,
+            )
+        }
+    }
+}
+
+fn try_hw_loop(
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+    hw_flag: Arc<AtomicBool>,
+    monitor_index: u32,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
+    bitrate: u32,
+    vertical: bool,
+) -> Result<(), CaptureError> {
+    let sel = pick_output(monitor_index)?;
+    let (device, context) = d3d_on_adapter(&sel.adapter)?;
+    let mut duplication = duplicate_on(&device, &sel.output)?;
+    HwEncoder::startup()?;
+    let mut converter = GpuConverter::new(
+        &device,
+        &context,
+        sel.width,
+        sel.height,
+        out_w,
+        out_h,
+        fps,
+        vertical,
+        8,
+    )?;
+    let (enc_w, enc_h) = converter.out_size();
+    let encoder = HwEncoder::new(&device, &sel.desc, enc_w, enc_h, fps, bitrate)?;
+    hw_flag.store(true, Ordering::SeqCst);
+    log::info!(
+        "windows capture: MF hardware path {}x{} -> {}x{} @{}fps",
+        sel.width,
+        sel.height,
+        enc_w,
+        enc_h,
+        fps
+    );
+
+    let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+    let mut next_frame = Instant::now();
+    let mut have_frame = false;
+    let mut last_tex: Option<ID3D11Texture2D> = None;
+
+    while !stop.load(Ordering::SeqCst) {
+        match encoder.next_event()? {
+            HwEvent::NeedInput => {
+                let now = Instant::now();
+                if now < next_frame {
+                    std::thread::sleep(next_frame - now);
+                }
+                next_frame += frame_interval;
+
+                let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
+                let mut resource: Option<IDXGIResource> = None;
+                let result =
+                    unsafe { duplication.AcquireNextFrame(16, &mut frame_info, &mut resource) };
+                let got_new = match result {
+                    Ok(()) => true,
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => false,
+                    Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
+                        duplication = duplicate_on(&device, &sel.output)?;
+                        continue;
+                    }
+                    Err(e) => {
+                        return Err(CaptureError::with_code(
+                            codes::SYSTEM_STOPPED,
+                            format!("Display capture stopped: {e}"),
+                        ));
+                    }
+                };
+
+                if got_new {
+                    if let Some(resource) = resource {
+                        let texture: ID3D11Texture2D = resource
+                            .cast()
+                            .map_err(|e| CaptureError::new(e.to_string()))?;
+                        match converter.convert(&texture) {
+                            Ok(nv12) => {
+                                last_tex = Some(nv12.clone());
+                                have_frame = true;
+                            }
+                            Err(e) => {
+                                log::warn!("gpu convert: {e}");
+                            }
+                        }
+                        let _ = unsafe { duplication.ReleaseFrame() };
+                    }
+                }
+
+                if !have_frame {
+                    continue;
+                }
+                let Some(tex) = last_tex.as_ref() else {
+                    continue;
+                };
+                let pts = host_time_now();
+                if let Err(e) = encoder.feed(tex, pts) {
+                    return Err(e);
+                }
+            }
+            HwEvent::HaveOutput => {
+                if let Some(frame) = encoder.drain()? {
+                    let bytes = frame.byte_count();
+                    let key = frame.keyframe;
+                    let pts = frame.pts_secs;
+                    shared.lock().unwrap().buffer.push_video(frame, pts, key, bytes);
+                }
+            }
+            HwEvent::Other => {}
+            HwEvent::None => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_soft_loop(
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     monitor_index: u32,
@@ -255,8 +543,21 @@ fn run_loop(
     overlay_path: Option<std::path::PathBuf>,
     overlay_pct: u32,
 ) -> Result<(), CaptureError> {
-    let (device, context) = d3d_device()?;
-    let mut duplication = duplicate_output(&device, monitor_index)?;
+    let (device, context, mut duplication) = match pick_output(monitor_index)
+        .and_then(|sel| {
+            let (d, c) = d3d_on_adapter(&sel.adapter)?;
+            let dup = duplicate_on(&d, &sel.output)?;
+            Ok((d, c, dup))
+        }) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("same-adapter soft path failed ({e}) — using legacy adapter0");
+            let (d, c) = d3d_device_fallback()?;
+            let dup = duplicate_output_legacy(&d, monitor_index)?;
+            (d, c, dup)
+        }
+    };
+
     let mut encoder = SoftEncoder::new(out_w, out_h, fps, bitrate, quality)?;
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
     let mut next_frame = Instant::now();
@@ -275,6 +576,8 @@ fn run_loop(
         }
     });
 
+    log::info!("windows capture: OpenH264 software path {out_w}x{out_h} @{fps}fps");
+
     while !stop.load(Ordering::SeqCst) {
         let now = Instant::now();
         if now < next_frame {
@@ -289,17 +592,30 @@ fn run_loop(
             Ok(()) => true,
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => false,
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
-                duplication = duplicate_output(&device, monitor_index)?;
+                if let Ok(sel) = pick_output(monitor_index) {
+                    if let Ok(d) = duplicate_on(&device, &sel.output) {
+                        duplication = d;
+                    } else {
+                        duplication = duplicate_output_legacy(&device, monitor_index)?;
+                    }
+                } else {
+                    duplication = duplicate_output_legacy(&device, monitor_index)?;
+                }
                 continue;
             }
             Err(e) => {
-                return Err(CaptureError::with_code(codes::SYSTEM_STOPPED, format!("Display capture stopped: {e}")));
+                return Err(CaptureError::with_code(
+                    codes::SYSTEM_STOPPED,
+                    format!("Display capture stopped: {e}"),
+                ));
             }
         };
 
         if got_new {
             let Some(resource) = resource else { continue };
-            let texture: ID3D11Texture2D = resource.cast().map_err(|e| CaptureError::new(e.to_string()))?;
+            let texture: ID3D11Texture2D = resource
+                .cast()
+                .map_err(|e| CaptureError::new(e.to_string()))?;
             let mut desc = Default::default();
             unsafe { texture.GetDesc(&mut desc) };
             desc.BindFlags = 0;
@@ -319,7 +635,8 @@ fn run_loop(
 
             let stride = mapped.RowPitch as usize;
             let height = desc.Height as usize;
-            let slice = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
+            let slice =
+                unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
             let src_w = desc.Width as usize;
             let mut scaled = if vertical {
                 super::encode::scale_bgra_cover(
@@ -341,17 +658,25 @@ fn run_loop(
                 )
             };
             if let Some((rgba, ow, oh)) = avatar.as_ref() {
-                super::encode::blend_avatar_bgra(&mut scaled, out_w as usize, out_h as usize, rgba, *ow, *oh);
+                super::encode::blend_avatar_bgra(
+                    &mut scaled,
+                    out_w as usize,
+                    out_h as usize,
+                    rgba,
+                    *ow,
+                    *oh,
+                );
             }
             last_bgra = Some(scaled);
             unsafe { context.Unmap(&staging, 0) };
             let _ = unsafe { duplication.ReleaseFrame() };
         } else if last_bgra.is_none() {
-            // No frame yet — wait for the first desktop update.
             continue;
         }
 
-        let Some(bgra) = last_bgra.as_ref() else { continue };
+        let Some(bgra) = last_bgra.as_ref() else {
+            continue;
+        };
         let pts = host_time_now();
         if let Some(frame) = encoder.encode_bgra(bgra, out_w as usize * 4, pts)? {
             let bytes = frame.byte_count();
