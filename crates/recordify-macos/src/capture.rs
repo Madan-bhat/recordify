@@ -22,6 +22,7 @@ use recordify_core::{
     ClipPlan, EventHandler, ReplayBuffer,
 };
 
+use crate::app_audio::AppAudioCapture;
 use crate::audio::chunk_from_sample;
 use crate::cf;
 use crate::encoder::{is_keyframe, VideoEncoder};
@@ -50,7 +51,7 @@ struct EncoderParams {
     settings: CaptureSettings,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     buffer: ReplayBuffer<VideoSample>,
     encoder: Mutex<Option<VideoEncoder>>,
     params: Mutex<Option<EncoderParams>>,
@@ -118,7 +119,7 @@ impl Shared {
         *guard = params.as_ref().and_then(|p| self.make_encoder(p).ok());
     }
 
-    fn handle_audio(&self, sample: &CMSampleBuffer, source: AudioSource) {
+    pub(crate) fn handle_audio(&self, sample: &CMSampleBuffer, source: AudioSource) {
         let normalizer = match source {
             AudioSource::System => &self.system_audio,
             AudioSource::Microphone => &self.microphone,
@@ -192,6 +193,7 @@ struct ActiveStream {
     stream: Retained<SCStream>,
     _handler: Retained<StreamHandler>,
     _queues: Vec<DispatchRetained<DispatchQueue>>,
+    app_audio: Option<AppAudioCapture>,
 }
 
 // The stream is only started/stopped under the engine's mutex; SCStream itself is thread-safe.
@@ -310,7 +312,8 @@ impl CaptureEngine {
             } else {
                 config.setPreservesAspectRatio(true);
             }
-            config.setCapturesAudio(settings.capture_system_audio);
+            let use_app_audio = settings.capture_system_audio && !settings.system_audio_apps.is_empty();
+            config.setCapturesAudio(settings.capture_system_audio && !use_app_audio);
             config.setSampleRate(48_000);
             config.setChannelCount(2);
             config.setExcludesCurrentProcessAudio(true);
@@ -318,6 +321,7 @@ impl CaptureEngine {
             config.setStreamName(Some(&NSString::from_str("Recordify")));
         }
 
+        let use_app_audio = settings.capture_system_audio && !settings.system_audio_apps.is_empty();
         let handler = StreamHandler::new(shared.clone());
         let delegate = ProtocolObject::<dyn SCStreamDelegate>::from_ref(&*handler);
         let output = ProtocolObject::<dyn SCStreamOutput>::from_ref(&*handler);
@@ -325,7 +329,7 @@ impl CaptureEngine {
             unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, Some(delegate)) };
 
         let mut outputs = vec![(SCStreamOutputType::Screen, "recordify.capture.video")];
-        if settings.capture_system_audio {
+        if settings.capture_system_audio && !use_app_audio {
             outputs.push((SCStreamOutputType::Audio, "recordify.capture.audio"));
         }
         if settings.capture_microphone {
@@ -348,14 +352,23 @@ impl CaptureEngine {
             return Err(e);
         }
 
+        let app_audio = if use_app_audio {
+            Some(AppAudioCapture::start(shared.clone(), settings.system_audio_apps.clone()))
+        } else {
+            None
+        };
+
         log::info!("capture started {width}x{height} @{fps}fps {bitrate}bps hw={hardware_encoder}");
-        *slot = Some(ActiveStream { stream, _handler: handler, _queues: queues });
+        *slot = Some(ActiveStream { stream, _handler: handler, _queues: queues, app_audio });
         Ok(CaptureInfo { width, height, bitrate, hardware_encoder, source_label: label })
     }
 
     /// Stops capture and flushes the encoder. Buffered footage stays available for saving.
     pub fn stop(&self) {
-        let Some(active) = self.stream.lock().unwrap().take() else { return };
+        let Some(mut active) = self.stream.lock().unwrap().take() else { return };
+        if let Some(mut app_audio) = active.app_audio.take() {
+            app_audio.stop();
+        }
         let was_running = self.shared.running.swap(false, Ordering::SeqCst);
         if was_running {
             if let Err(e) = wait_for_completion(|done| unsafe { active.stream.stopCaptureWithCompletionHandler(Some(done)) })

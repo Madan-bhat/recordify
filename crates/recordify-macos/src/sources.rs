@@ -16,7 +16,7 @@ struct SendContent(Retained<SCShareableContent>);
 unsafe impl Send for SendContent {}
 
 /// Blocks until ScreenCaptureKit returns the shareable content. Call off the main thread.
-fn shareable_content() -> Result<Retained<SCShareableContent>, CaptureError> {
+pub(crate) fn shareable_content() -> Result<Retained<SCShareableContent>, CaptureError> {
     let (tx, rx) = mpsc::sync_channel(1);
     let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         let result = match unsafe { Retained::retain(content) } {
@@ -42,7 +42,7 @@ fn is_capturable(window: &SCWindow) -> bool {
     normal && frame.size.width >= 200.0 && frame.size.height >= 150.0
 }
 
-fn is_own(app: &SCRunningApplication) -> bool {
+pub(crate) fn is_own(app: &SCRunningApplication) -> bool {
     let pid = unsafe { app.processID() };
     pid as u32 == std::process::id()
 }

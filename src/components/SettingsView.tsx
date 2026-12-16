@@ -89,11 +89,13 @@ export function SettingsView({
     }
   }, [onError]);
 
+  const supportsPerAppAudio = platform === "windows" || platform === "macos";
+
   useEffect(() => {
-    if (platform === "windows" && config.capture.captureSystemAudio && audioSourceMode === "selected") {
+    if (supportsPerAppAudio && config.capture.captureSystemAudio && audioSourceMode === "selected") {
       refreshAudioApps();
     }
-  }, [platform, config.capture.captureSystemAudio, audioSourceMode, refreshAudioApps]);
+  }, [supportsPerAppAudio, config.capture.captureSystemAudio, audioSourceMode, refreshAudioApps]);
 
   const capture = (patch: Partial<CaptureSettings>) => updateConfig((c) => ({ ...c, capture: { ...c.capture, ...patch } }));
   const c = config.capture;
@@ -108,12 +110,21 @@ export function SettingsView({
   };
 
   // Merge running apps with any saved apps that are currently closed so users can remove them.
+  const offlineDisplayName = (id: string) => {
+    const cleaned = id.replace(/\.exe$/i, "");
+    if (!cleaned.includes(".")) return cleaned;
+    const parts = cleaned.split(".").filter(Boolean);
+    const tail = parts[parts.length - 1];
+    const generic = new Set(["app", "client", "desktop", "mac", "macos", "helper"]);
+    const chosen = generic.has(tail.toLowerCase()) && parts.length >= 2 ? parts[parts.length - 2] : tail;
+    return chosen.charAt(0).toUpperCase() + chosen.slice(1);
+  };
   const knownIds = new Set(audioApps.map((a) => a.id.toLowerCase()));
   const offlineSavedApps: (AudioAppOption & { running: boolean })[] = selectedAudioApps
     .filter((id) => !knownIds.has(id.toLowerCase()))
     .map((id) => ({
       id,
-      name: id.replace(/\.exe$/i, ""),
+      name: offlineDisplayName(id),
       active: false,
       running: false,
     }));
@@ -220,7 +231,7 @@ export function SettingsView({
           <Row title="System audio" detail="Sound from apps, excluding Recordify itself.">
             <Toggle checked={c.captureSystemAudio} onChange={(v) => capture({ captureSystemAudio: v })} />
           </Row>
-          {c.captureSystemAudio && platform === "windows" && (
+          {c.captureSystemAudio && supportsPerAppAudio && (
             <>
               <Row
                 title="App audio filter"

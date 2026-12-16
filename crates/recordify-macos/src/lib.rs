@@ -2,6 +2,7 @@
 //! AVFoundation clip writing and trimming, all through `objc2` bindings.
 #![cfg(target_os = "macos")]
 
+mod app_audio;
 mod audio;
 mod capture;
 mod cf;
@@ -13,6 +14,7 @@ pub mod permissions;
 mod sources;
 mod writer;
 
+pub use app_audio::list_audio_apps;
 pub use capture::{host_time_now, CaptureEngine, VideoSample};
 pub use export::trim;
 pub use recordify_core::{
@@ -21,7 +23,3 @@ pub use recordify_core::{
 };
 pub use sources::list_sources;
 pub use writer::write_clip;
-
-pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
-    Ok(Vec::new())
-}
