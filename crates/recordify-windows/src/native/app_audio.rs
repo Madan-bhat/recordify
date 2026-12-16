@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use recordify_core::{AudioAppOption, CaptureError, CaptureEvent, PcmChunk, CHANNELS, SAMPLE_RATE};
-use windows::core::{implement, Interface, HRESULT, PROPVARIANT, PWSTR};
+use windows::core::{implement, Interface, HRESULT, PCWSTR, PROPVARIANT, PWSTR};
 use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE, HWND, LPARAM, MAX_PATH, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     eRender, ActivateAudioInterfaceAsync, AudioSessionStateActive,
@@ -265,7 +265,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for LoopbackHandler_Impl {
 
 fn activate_process_loopback(pid: u32) -> Result<IAudioClient, CaptureError> {
     unsafe {
-        let ev = CreateEventW(None, false, false, None)
+        let ev = CreateEventW(None, false, false, PCWSTR::null())
             .map_err(|e| CaptureError::new(format!("CreateEventW failed: {e}")))?;
         let handler: IActivateAudioInterfaceCompletionHandler =
             LoopbackHandler { event: ev.0 as isize }.into();
@@ -366,7 +366,7 @@ fn run_process_loopback(
                 None,
             )
             .map_err(|e| CaptureError::new(format!("Process loopback Initialize: {e}")))?;
-        let ev = CreateEventW(None, false, false, None)
+        let ev = CreateEventW(None, false, false, PCWSTR::null())
             .map_err(|e| CaptureError::new(format!("CreateEventW: {e}")))?;
         if let Err(e) = client.SetEventHandle(ev) {
             let _ = CloseHandle(ev);

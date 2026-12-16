@@ -8,7 +8,7 @@ use recordify_core::{
     AudioNormalizer, AudioSource, CaptureError, InputLayout, PcmChunk, SampleFormat, CHANNELS,
     SAMPLE_RATE,
 };
-use windows::core::{Interface, GUID};
+use windows::core::{Interface, GUID, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
     eCapture, eCommunications, eConsole, eRender, AudioCategory_Communications,
@@ -369,7 +369,7 @@ fn run_voice_stream(
                 None,
             )
             .map_err(|e| CaptureError::new(format!("Communications Initialize failed: {e}")))?;
-        let ev = CreateEventW(None, false, false, None)
+        let ev = CreateEventW(None, false, false, PCWSTR::null())
             .map_err(|e| CaptureError::new(format!("CreateEventW failed: {e}")))?;
         if let Err(e) = client.SetEventHandle(ev) {
             let _ = CloseHandle(ev);
@@ -574,7 +574,7 @@ fn attach_event_if_needed(
     flags: u32,
 ) -> Option<OpenedClient> {
     let event = if flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK != 0 {
-        let ev = unsafe { CreateEventW(None, false, false, None) }.ok()?;
+        let ev = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.ok()?;
         if unsafe { client.SetEventHandle(ev) }.is_err() {
             let _ = unsafe { CloseHandle(ev) };
             return None;
