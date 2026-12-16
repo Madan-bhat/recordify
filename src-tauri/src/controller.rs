@@ -8,6 +8,7 @@ use recordify_platform::permissions::{self, PermissionState};
 use recordify_platform::{media, write_clip, CaptureEngine, CaptureEvent, CaptureInfo, AUDIO_BITRATE};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(windows))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::config::{normalize_hotkey, AppConfig};
@@ -439,30 +440,65 @@ impl Controller {
     }
 
     pub fn pause_hotkey(&self) {
-        let shortcuts = self.app.global_shortcut();
-        let _ = shortcuts.unregister_all();
-        self.hotkey_registered.store(false, Ordering::SeqCst);
-        let _ = self.app.emit("status-changed", ());
+        #[cfg(windows)]
+        {
+            // Keep the WH_KEYBOARD_LL hook installed; just suppress firing while capturing.
+            crate::hotkey_win::pause(true);
+            self.hotkey_registered.store(false, Ordering::SeqCst);
+            let _ = self.app.emit("status-changed", ());
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            let shortcuts = self.app.global_shortcut();
+            let _ = shortcuts.unregister_all();
+            self.hotkey_registered.store(false, Ordering::SeqCst);
+            let _ = self.app.emit("status-changed", ());
+        }
     }
 
     pub fn register_hotkey(self: &Arc<Self>) {
-        let shortcuts = self.app.global_shortcut();
-        let _ = shortcuts.unregister_all();
         let hotkey = normalize_hotkey(&self.config().hotkey);
-        let weak = Arc::downgrade(self);
-        let result = shortcuts.on_shortcut(hotkey.as_str(), move |_app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
+
+        #[cfg(windows)]
+        {
+            // echoclip-style WH_KEYBOARD_LL — works even when RegisterHotKey would fail
+            // (already taken, F12, game focus, etc.).
+            let weak = Arc::downgrade(self);
+            crate::hotkey_win::start(Box::new(move || {
                 if let Some(c) = weak.upgrade() {
                     c.save_clip();
                 }
+            }));
+            let result = crate::hotkey_win::set(&hotkey);
+            if let Err(e) = &result {
+                log::warn!("couldn't register {hotkey}: {e}");
             }
-        });
-        if let Err(e) = &result {
-            log::warn!("couldn't register {hotkey}: {e}");
+            self.hotkey_registered.store(result.is_ok(), Ordering::SeqCst);
+            tray::set_hotkey(&self.app, &hotkey);
+            let _ = self.app.emit("status-changed", ());
+            return;
         }
-        self.hotkey_registered.store(result.is_ok(), Ordering::SeqCst);
-        tray::set_hotkey(&self.app, &hotkey);
-        let _ = self.app.emit("status-changed", ());
+
+        #[cfg(not(windows))]
+        {
+            let shortcuts = self.app.global_shortcut();
+            let _ = shortcuts.unregister_all();
+            let weak = Arc::downgrade(self);
+            let result = shortcuts.on_shortcut(hotkey.as_str(), move |_app, _shortcut, event| {
+                if event.state == ShortcutState::Pressed {
+                    if let Some(c) = weak.upgrade() {
+                        c.save_clip();
+                    }
+                }
+            });
+            if let Err(e) = &result {
+                log::warn!("couldn't register {hotkey}: {e}");
+            }
+            self.hotkey_registered.store(result.is_ok(), Ordering::SeqCst);
+            tray::set_hotkey(&self.app, &hotkey);
+            let _ = self.app.emit("status-changed", ());
+        }
     }
 
     pub fn allow_media_dir(&self, dir: &Path) {

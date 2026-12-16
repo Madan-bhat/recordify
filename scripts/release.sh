@@ -170,14 +170,6 @@ if git ls-remote --tags origin "refs/tags/v$NEW" 2>/dev/null | grep -q .; then
   die "tag v$NEW already exists on origin"
 fi
 
-# Refuse unexpected untracked junk. echoclip/ and .tmp/ are local-only.
-# The release script itself is always included when new.
-if git status --porcelain | grep -E '^\?\?' | grep -Ev '^\?\? (echoclip/|\.tmp/|scripts/release\.sh)' | grep -q .; then
-  echo "untracked files present (excluding echoclip/, .tmp/, scripts/release.sh):" >&2
-  git status --porcelain | grep -E '^\?\?' | grep -Ev '^\?\? (echoclip/|\.tmp/|scripts/release\.sh)' >&2
-  die "clean up untracked files first, or add them intentionally"
-fi
-
 set_versions "$NEW"
 
 # Refresh Cargo.lock package versions, then verify --locked for CI.
@@ -185,16 +177,32 @@ cargo metadata --format-version 1 --no-deps >/dev/null
 cargo check --workspace >/dev/null
 cargo check --workspace --locked >/dev/null
 
-# Stage version files, the release script, and any modified tracked sources.
-git add Cargo.toml Cargo.lock package.json src-tauri/tauri.conf.json scripts/release.sh
-# Include modified tracked files; never add echoclip/ or .tmp/.
+# Stage the release payload (version files + app sources). Never touch echoclip/ or .tmp/.
+git add \
+  Cargo.toml Cargo.lock package.json \
+  src-tauri/tauri.conf.json \
+  scripts/ \
+  crates/ \
+  src/ \
+  src-tauri/src/ \
+  src-tauri/Cargo.toml \
+  .github/ 2>/dev/null || true
+
+# Include any other modified tracked files outside those trees.
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
   case "$path" in
     echoclip/*|.tmp/*) continue ;;
   esac
   git add -- "$path"
-done < <(git diff --name-only; git diff --cached --name-only)
+done < <(git diff --name-only)
+
+# Refuse leftover unexpected untracked junk (local clones, temp dirs, etc.).
+if git status --porcelain | grep -E '^\?\?' | grep -Ev '^\?\? (echoclip/|\.tmp/)' | grep -q .; then
+  echo "untracked files left outside the release payload:" >&2
+  git status --porcelain | grep -E '^\?\?' | grep -Ev '^\?\? (echoclip/|\.tmp/)' >&2
+  die "clean up untracked files first, or add them under crates/, src/, src-tauri/, or scripts/"
+fi
 
 if git diff --cached --quiet; then
   die "nothing to commit after version bump"

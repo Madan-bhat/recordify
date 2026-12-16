@@ -6,6 +6,8 @@ mod commands;
 mod config;
 mod controller;
 mod hotkey_capture;
+#[cfg(windows)]
+mod hotkey_win;
 mod logging;
 mod share;
 mod system;

@@ -74,8 +74,17 @@ pub fn list_with_uploads(
                 }
             };
             let thumb = thumbnail_path(thumbs, &path, modified);
-            let thumbnail = (thumb.exists() || media::write_thumbnail(&path, &thumb, 480.0).is_ok())
-                .then(|| thumb.to_string_lossy().into_owned());
+            let thumbnail = if thumb.exists() {
+                Some(thumb.to_string_lossy().into_owned())
+            } else {
+                match media::write_thumbnail(&path, &thumb, 480.0) {
+                    Ok(()) => Some(thumb.to_string_lossy().into_owned()),
+                    Err(e) => {
+                        log::warn!("thumbnail for {}: {e}", path.display());
+                        None
+                    }
+                }
+            };
             let path_str = path.to_string_lossy().into_owned();
             let upload = uploads.get(&path_str);
             Some((
