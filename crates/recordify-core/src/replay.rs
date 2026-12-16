@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -46,6 +47,7 @@ impl<V> ClipPlan<V> {
 struct Inner<V> {
     video: GopRingBuffer<V>,
     audio: [AudioChunkStore; 2],
+    app_audio: BTreeMap<String, AudioChunkStore>,
     frame_duration: f64,
     audio_pushes: usize,
 }
@@ -61,6 +63,7 @@ impl<V: Clone> ReplayBuffer<V> {
             inner: Mutex::new(Inner {
                 video: GopRingBuffer::new(retention),
                 audio: Default::default(),
+                app_audio: BTreeMap::new(),
                 frame_duration: 1.0 / f64::from(frames_per_second.max(1)),
                 audio_pushes: 0,
             }),
@@ -77,6 +80,7 @@ impl<V: Clone> ReplayBuffer<V> {
         let mut inner = self.inner.lock().unwrap();
         inner.video.clear();
         inner.audio.iter_mut().for_each(AudioChunkStore::clear);
+        inner.app_audio.clear();
     }
 
     pub fn push_video(&self, payload: V, time: f64, is_keyframe: bool, byte_count: usize) {
@@ -100,9 +104,26 @@ impl<V: Clone> ReplayBuffer<V> {
         }
     }
 
+    /// Push audio from one per-app loopback stream (keyed by process/app ID so multiple apps
+    /// stay on independent timelines until `mix()` combines them).
+    pub fn push_app_audio(&self, key: &str, chunk: PcmChunk) {
+        let mut inner = self.inner.lock().unwrap();
+        let end = chunk.end();
+        inner.app_audio.entry(key.to_owned()).or_default().push(chunk);
+        inner.audio_pushes += 1;
+        if inner.audio_pushes % 50 == 0 {
+            inner.trim_audio(end);
+        }
+    }
+
     pub fn stats(&self) -> BufferStats {
         let inner = self.inner.lock().unwrap();
-        let audio_bytes = inner.audio.iter().map(AudioChunkStore::total_bytes).sum();
+        let audio_bytes: usize = inner
+            .audio
+            .iter()
+            .chain(inner.app_audio.values())
+            .map(AudioChunkStore::total_bytes)
+            .sum();
         let (Some(first), Some(last)) = (inner.video.first_time(), inner.video.last().map(|e| e.time)) else {
             return BufferStats { buffered_seconds: 0.0, video_bytes: 0, audio_bytes };
         };
@@ -141,8 +162,10 @@ impl<V: Clone> ReplayBuffer<V> {
         let audio = inner
             .audio
             .iter()
+            .chain(inner.app_audio.values())
             .filter(|s| !s.is_empty())
             .map(|s| s.chunks_ending_after(start))
+            .filter(|v| !v.is_empty())
             .collect();
         Some(ClipPlan { video, start, starts_on_keyframe, end, audio, video_bytes })
     }
@@ -152,12 +175,15 @@ impl<V> Inner<V> {
     fn trim_audio(&mut self, latest: f64) {
         let cutoff = latest - self.video.retention - 1.0;
         self.audio.iter_mut().for_each(|s| s.trim_before(cutoff));
+        self.app_audio.values_mut().for_each(|s| s.trim_before(cutoff));
+        self.app_audio.retain(|_, s| !s.is_empty());
     }
 
     /// Latest audio end, ignored when implausibly far from the video clock.
     fn latest_audio_end(&self, video_time: f64) -> Option<f64> {
         self.audio
             .iter()
+            .chain(self.app_audio.values())
             .filter_map(AudioChunkStore::last_end)
             .filter(|e| (e - video_time).abs() < self.video.retention)
             .reduce(f64::max)
@@ -203,5 +229,25 @@ mod tests {
     fn empty_buffer_has_no_snapshot() {
         let b: ReplayBuffer<usize> = ReplayBuffer::new(3.0, 30);
         assert!(b.snapshot(3.0, None).is_none());
+    }
+
+    #[test]
+    fn snapshot_keeps_multiple_app_audio_tracks_separate() {
+        let b = ReplayBuffer::new(5.0, 30);
+        for i in 0..90usize {
+            b.push_video(i, 1000.0 + i as f64 / 30.0, i % 30 == 0, 100);
+        }
+        for i in 0..30usize {
+            let t = 1000.0 + i as f64 * 0.1;
+            b.push_app_audio("discord.exe:100", PcmChunk::new(t, vec![0.2; 9600]));
+            b.push_app_audio("game.exe:200", PcmChunk::new(t, vec![0.3; 9600]));
+            b.push_audio(PcmChunk::new(t, vec![0.1; 9600]), AudioSource::Microphone);
+        }
+        let plan = b.snapshot(2.0, None).unwrap();
+        assert_eq!(plan.audio.len(), 3);
+        let mixed = crate::audio::mix(&plan.audio, plan.start, plan.end, 240);
+        assert!(mixed.iter().all(|&s| s.is_finite() && (-1.0..=1.0).contains(&s)));
+        // Overlapping 0.2 + 0.3 + 0.1 = 0.6 in the middle of the clip
+        assert!((mixed[mixed.len() / 2] - 0.6).abs() < 1e-4);
     }
 }

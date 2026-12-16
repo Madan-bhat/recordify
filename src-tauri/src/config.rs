@@ -146,6 +146,13 @@ impl AppConfig {
         c.buffer_seconds = c.buffer_seconds.clamp(5.0, 300.0);
         c.frames_per_second = c.frames_per_second.clamp(15, 120);
         c.max_height = c.max_height.map(|h| h.clamp(360, 4320));
+        let mut seen = std::collections::HashSet::new();
+        c.system_audio_apps = c
+            .system_audio_apps
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+            .collect();
         if self.hotkey.trim().is_empty() {
             self.hotkey = DEFAULT_HOTKEY.to_owned();
         } else {

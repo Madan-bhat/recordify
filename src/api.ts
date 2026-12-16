@@ -14,6 +14,13 @@ export interface CaptureSettings {
   captureSystemAudio: boolean;
   captureMicrophone: boolean;
   showsCursor: boolean;
+  systemAudioApps: string[];
+}
+
+export interface AudioAppOption {
+  id: string;
+  name: string;
+  active: boolean;
 }
 
 export type CaptureSource =
@@ -191,6 +198,7 @@ export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
   setConfig: (config: AppConfig) => invoke<AppConfig>("set_config", { config }),
   listSources: () => invoke<SourceList>("list_sources"),
+  listAudioApps: () => invoke<AudioAppOption[]>("list_audio_apps"),
   startCapture: () => invoke<void>("start_capture"),
   stopCapture: () => invoke<void>("stop_capture"),
   saveClip: () => invoke<void>("save_clip"),

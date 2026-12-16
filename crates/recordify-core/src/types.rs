@@ -100,6 +100,18 @@ pub struct SourceList {
     pub windows: Vec<SourceOption>,
 }
 
+/// An application that can be selected for per-app audio capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioAppOption {
+    /// Stable identifier (lowercase exe name on Windows, e.g. `discord.exe`).
+    pub id: String,
+    /// Human-readable display name (e.g. `Discord`).
+    pub name: String,
+    /// True when the app currently has an active audio playback session.
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureInfo {

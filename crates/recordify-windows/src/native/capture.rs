@@ -109,8 +109,16 @@ impl CaptureEngine {
         );
 
         if settings.capture_system_audio {
-            if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::System) {
-                log::warn!("system audio: {e}");
+            if settings.system_audio_apps.is_empty() {
+                if let Err(e) = super::audio::spawn(shared.clone(), stop.clone(), AudioSource::System) {
+                    log::warn!("system audio: {e}");
+                }
+            } else if let Err(e) = super::app_audio::spawn_apps(
+                shared.clone(),
+                stop.clone(),
+                settings.system_audio_apps.clone(),
+            ) {
+                log::warn!("per-app audio: {e}");
             }
         }
         if settings.capture_microphone {

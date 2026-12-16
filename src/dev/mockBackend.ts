@@ -18,6 +18,7 @@ let config: AppConfig = {
     captureSystemAudio: true,
     captureMicrophone: false,
     showsCursor: true,
+    systemAudioApps: [],
   },
   source: null,
   hotkey: "Alt+Shift+KeyS",
@@ -104,6 +105,13 @@ mockIPC(
             { source: { kind: "window", id: 11, bundleId: "com.valve.steam", title: null }, name: "Steam", detail: "1280×720 pt" },
           ],
         };
+      case "list_audio_apps":
+        return [
+          { id: "discord.exe", name: "Discord", active: true },
+          { id: "spotify.exe", name: "Spotify", active: true },
+          { id: "chrome.exe", name: "Chrome", active: false },
+          { id: "valorant-win64-shipping.exe", name: "VALORANT", active: false },
+        ];
       case "start_capture":
         recording = true;
         return;

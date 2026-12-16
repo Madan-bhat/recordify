@@ -107,10 +107,8 @@ pub fn mix(sources: &[Vec<PcmChunk>], start: f64, end: f64, jitter_tolerance: i6
             }
         }
     }
-    if sources.len() > 1 {
-        for v in &mut out {
-            *v = v.clamp(-1.0, 1.0);
-        }
+    for v in &mut out {
+        *v = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
     }
     out
 }
@@ -177,12 +175,33 @@ fn read_sample(bytes: &[u8], index: usize, format: SampleFormat) -> Option<f32> 
     })
 }
 
-/// Mono is duplicated to both channels; beyond two channels only the first two are kept.
+/// Mono is duplicated to both channels; 5.1/7.1 surround is downmixed to stereo; otherwise first two channels.
 fn to_stereo(layout: InputLayout, buffers: &[&[u8]], frames: usize) -> Option<Vec<f32>> {
     let right_channel = if layout.channels > 1 { 1 } else { 0 };
     let mut out = Vec::with_capacity(frames * CHANNELS);
     for f in 0..frames {
-        let (l, r) = if layout.interleaved {
+        let (l, r) = if layout.channels >= 6 {
+            let ch = |c: usize| -> f32 {
+                if c >= layout.channels {
+                    return 0.0;
+                }
+                if layout.interleaved {
+                    buffers
+                        .first()
+                        .and_then(|b| read_sample(b, f * layout.channels + c, layout.format))
+                        .unwrap_or(0.0)
+                } else {
+                    buffers
+                        .get(c)
+                        .and_then(|b| read_sample(b, f, layout.format))
+                        .unwrap_or(0.0)
+                }
+            };
+            // Windows surround order: FL FR FC LFE BL BR [SL SR]. Fold center & rear/side, drop LFE.
+            let sl = ch(4) + ch(6);
+            let sr = ch(5) + ch(7);
+            (ch(0) + 0.707 * ch(2) + 0.5 * sl, ch(1) + 0.707 * ch(2) + 0.5 * sr)
+        } else if layout.interleaved {
             let buf = buffers.first()?;
             (
                 read_sample(buf, f * layout.channels, layout.format)?,
@@ -292,5 +311,12 @@ mod tests {
         }
         // One second of 44.1 kHz input should yield ~48000 output frames.
         assert!((total as i64 - 48_000).abs() <= 2, "{total}");
+    }
+
+    #[test]
+    fn sanitizes_nan_and_clamps_single_source() {
+        let dirty = PcmChunk::new(0.0, vec![f32::NAN, f32::INFINITY, 2.5, -2.5]);
+        let out = mix(&[vec![dirty]], 0.0, 2.0 / SAMPLE_RATE, 480);
+        assert_eq!(out, vec![0.0, 0.0, 1.0, -1.0]);
     }
 }

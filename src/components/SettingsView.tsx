@@ -1,8 +1,9 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   api,
   AppConfig,
+  AudioAppOption,
   CaptureSettings,
   Permissions,
   Platform,
@@ -60,14 +61,66 @@ export function SettingsView({
   const [platform, setPlatform] = useState<Platform>("macos");
   const [yt, setYt] = useState<YoutubeStatus | null>(null);
   const [ytBusy, setYtBusy] = useState(false);
+  const selectedAudioApps = config.capture.systemAudioApps ?? [];
+  const [audioSourceMode, setAudioSourceMode] = useState<"all" | "selected">(
+    selectedAudioApps.length > 0 ? "selected" : "all",
+  );
+  const [audioApps, setAudioApps] = useState<AudioAppOption[]>([]);
+  const [audioAppsLoading, setAudioAppsLoading] = useState(false);
+
   useEffect(() => {
     api.getPlatform().then(setPlatform).catch(() => undefined);
   }, []);
   useEffect(() => {
     api.youtubeStatus().then(setYt).catch(() => setYt(null));
   }, []);
+  useEffect(() => {
+    if (selectedAudioApps.length > 0) setAudioSourceMode("selected");
+  }, [selectedAudioApps.length]);
+
+  const refreshAudioApps = useCallback(async () => {
+    setAudioAppsLoading(true);
+    try {
+      setAudioApps(await api.listAudioApps());
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setAudioAppsLoading(false);
+    }
+  }, [onError]);
+
+  useEffect(() => {
+    if (platform === "windows" && config.capture.captureSystemAudio && audioSourceMode === "selected") {
+      refreshAudioApps();
+    }
+  }, [platform, config.capture.captureSystemAudio, audioSourceMode, refreshAudioApps]);
+
   const capture = (patch: Partial<CaptureSettings>) => updateConfig((c) => ({ ...c, capture: { ...c.capture, ...patch } }));
   const c = config.capture;
+
+  const toggleAudioApp = (id: string) => {
+    const normalized = id.toLowerCase();
+    const exists = selectedAudioApps.includes(normalized);
+    const next = exists
+      ? selectedAudioApps.filter((a) => a !== normalized)
+      : [...selectedAudioApps, normalized];
+    capture({ systemAudioApps: next });
+  };
+
+  // Merge running apps with any saved apps that are currently closed so users can remove them.
+  const knownIds = new Set(audioApps.map((a) => a.id.toLowerCase()));
+  const offlineSavedApps: (AudioAppOption & { running: boolean })[] = selectedAudioApps
+    .filter((id) => !knownIds.has(id.toLowerCase()))
+    .map((id) => ({
+      id,
+      name: id.replace(/\.exe$/i, ""),
+      active: false,
+      running: false,
+    }));
+  const mergedAudioApps: (AudioAppOption & { running: boolean })[] = [
+    ...audioApps.map((a) => ({ ...a, running: true })),
+    ...offlineSavedApps,
+  ];
 
   return (
     <div className="page settings">
@@ -167,6 +220,110 @@ export function SettingsView({
           <Row title="System audio" detail="Sound from apps, excluding Recordify itself.">
             <Toggle checked={c.captureSystemAudio} onChange={(v) => capture({ captureSystemAudio: v })} />
           </Row>
+          {c.captureSystemAudio && platform === "windows" && (
+            <>
+              <Row
+                title="App audio filter"
+                detail={
+                  audioSourceMode === "all"
+                    ? "Records desktop audio from every app."
+                    : selectedAudioApps.length === 0
+                      ? "Select at least one app below. Until an app is selected, all desktop audio is recorded."
+                      : `Recording audio only from ${selectedAudioApps.length} selected ${
+                          selectedAudioApps.length === 1 ? "app" : "apps"
+                        }. Apps that open later attach automatically.`
+                }
+              >
+                <Segmented
+                  value={audioSourceMode}
+                  options={[
+                    { value: "all", label: "All apps" },
+                    { value: "selected", label: "Selected apps" },
+                  ]}
+                  onChange={(mode) => {
+                    setAudioSourceMode(mode);
+                    if (mode === "all" && selectedAudioApps.length > 0) {
+                      capture({ systemAudioApps: [] });
+                    }
+                  }}
+                />
+              </Row>
+              {audioSourceMode === "selected" && (
+                <div className="app-audio-picker">
+                  <div className="app-audio-header">
+                    <span className="app-audio-title">
+                      Apps to record{" "}
+                      {selectedAudioApps.length > 0 && (
+                        <span className="app-audio-count">{selectedAudioApps.length} selected</span>
+                      )}
+                    </span>
+                    <div className="button-row">
+                      {selectedAudioApps.length > 0 && (
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={() => capture({ systemAudioApps: [] })}
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary small"
+                        disabled={audioAppsLoading}
+                        onClick={refreshAudioApps}
+                        title="Refresh running apps"
+                      >
+                        <span className={audioAppsLoading ? "spin" : ""}>
+                          <Icon name="refresh" size={14} />
+                        </span>{" "}
+                        Refresh
+                      </button>
+                    </div>
+                  </div>
+                  {mergedAudioApps.length === 0 ? (
+                    <div className="app-audio-empty">
+                      {audioAppsLoading
+                        ? "Scanning running apps…"
+                        : "No apps with audio or open windows found. Open an app or play audio, then click Refresh."}
+                    </div>
+                  ) : (
+                    <div className="app-audio-grid">
+                      {mergedAudioApps.map((app) => {
+                        const checked = selectedAudioApps.includes(app.id.toLowerCase());
+                        return (
+                          <button
+                            key={app.id}
+                            type="button"
+                            aria-pressed={checked}
+                            className={`app-audio-item ${checked ? "selected" : ""}`}
+                            onClick={() => toggleAudioApp(app.id)}
+                          >
+                            <span className={`app-audio-check ${checked ? "checked" : ""}`}>
+                              {checked && <Icon name="check" size={12} />}
+                            </span>
+                            <span className="app-audio-meta">
+                              <span className="app-audio-name">{app.name}</span>
+                              <span className="app-audio-id">{app.id}</span>
+                            </span>
+                            {app.active ? (
+                              <span className="app-audio-badge active" title="Currently playing audio">
+                                Playing
+                              </span>
+                            ) : !app.running ? (
+                              <span className="app-audio-badge offline" title="Will record once launched">
+                                Not running
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
           <Row
             title="Microphone"
             detail={

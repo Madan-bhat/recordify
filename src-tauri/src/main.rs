@@ -109,6 +109,7 @@ fn main() {
             commands::get_config,
             commands::set_config,
             commands::list_sources,
+            commands::list_audio_apps,
             commands::start_capture,
             commands::stop_capture,
             commands::save_clip,

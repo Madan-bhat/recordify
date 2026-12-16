@@ -53,6 +53,10 @@ pub struct CaptureSettings {
     pub codec: VideoCodec,
     pub quality: VideoQuality,
     pub capture_system_audio: bool,
+    /// When non-empty and `capture_system_audio` is true, capture audio only from these app IDs
+    /// (lowercase exe names on Windows). Empty captures all system audio.
+    #[serde(default)]
+    pub system_audio_apps: Vec<String>,
     pub capture_microphone: bool,
     pub shows_cursor: bool,
     /// Optional avatar image composited onto each frame (Windows today).
@@ -79,6 +83,7 @@ impl Default for CaptureSettings {
             codec: VideoCodec::H264,
             quality: VideoQuality::Medium,
             capture_system_audio: true,
+            system_audio_apps: Vec::new(),
             capture_microphone: false,
             shows_cursor: true,
             overlay_avatar_path: None,

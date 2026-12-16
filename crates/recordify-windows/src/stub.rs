@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use recordify_core::{
-    codes, BufferStats, CaptureError, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan, EncodedFrame,
-    EventHandler, ReplayBuffer, SourceList,
+    codes, AudioAppOption, BufferStats, CaptureError, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan,
+    EncodedFrame, EventHandler, ReplayBuffer, SourceList,
 };
 
 pub type VideoSample = EncodedFrame;
@@ -54,6 +54,10 @@ impl CaptureEngine {
 
 pub fn list_sources() -> Result<SourceList, CaptureError> {
     Ok(SourceList::default())
+}
+
+pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
+    Ok(Vec::new())
 }
 
 pub fn host_time_now() -> f64 {

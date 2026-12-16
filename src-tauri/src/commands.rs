@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use recordify_platform::permissions::{self, PermissionState};
-use recordify_platform::{list_sources as list_capture_sources, media, trim, SourceList, TrimMode};
+use recordify_platform::{
+    list_audio_apps as list_platform_audio_apps, list_sources as list_capture_sources, media, trim, AudioAppOption,
+    SourceList, TrimMode,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -53,6 +56,11 @@ pub fn set_config(controller: Ctl, config: AppConfig) -> Result<AppConfig, Strin
 #[tauri::command]
 pub async fn list_sources() -> Result<SourceList, String> {
     blocking(list_capture_sources).await?.map_err(|e| e.message)
+}
+
+#[tauri::command]
+pub async fn list_audio_apps() -> Result<Vec<AudioAppOption>, String> {
+    blocking(list_platform_audio_apps).await?.map_err(|e| e.message)
 }
 
 #[tauri::command]

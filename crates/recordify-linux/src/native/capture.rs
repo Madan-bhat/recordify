@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recordify_core::{
-    BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan, EncodedFrame,
-    EventHandler, ReplayBuffer, SourceList, SourceOption,
+    AudioAppOption, BufferStats, CaptureError, CaptureEvent, CaptureInfo, CaptureSettings, CaptureSource, ClipPlan,
+    EncodedFrame, EventHandler, ReplayBuffer, SourceList, SourceOption,
 };
 
 use super::encode::SoftEncoder;
@@ -32,6 +32,10 @@ pub fn list_sources() -> Result<SourceList, CaptureError> {
         }],
         windows: vec![],
     })
+}
+
+pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
+    Ok(Vec::new())
 }
 
 struct Shared {

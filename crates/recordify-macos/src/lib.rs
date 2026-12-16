@@ -16,8 +16,12 @@ mod writer;
 pub use capture::{host_time_now, CaptureEngine, VideoSample};
 pub use export::trim;
 pub use recordify_core::{
-    CaptureError, CaptureEvent, CaptureInfo, CaptureSource, EventHandler, PermissionState, SourceList, SourceOption,
-    TrimMode, AUDIO_BITRATE,
+    AudioAppOption, CaptureError, CaptureEvent, CaptureInfo, CaptureSource, EventHandler, PermissionState, SourceList,
+    SourceOption, TrimMode, AUDIO_BITRATE,
 };
 pub use sources::list_sources;
 pub use writer::write_clip;
+
+pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
+    Ok(Vec::new())
+}

@@ -13,6 +13,6 @@ pub use replay::{AudioSource, BufferStats, ClipPlan, ReplayBuffer};
 pub use settings::{CaptureSettings, VideoCodec, VideoQuality};
 pub use storage::{check_space, new_clip_path, partial_path, remove_stale_partials, VIDEO_EXTENSIONS};
 pub use types::{
-    codes, CaptureError, CaptureEvent, CaptureInfo, CaptureSource, EncodedFrame, EventHandler, PermissionState,
-    SourceList, SourceOption, TrimMode, AUDIO_BITRATE,
+    codes, AudioAppOption, CaptureError, CaptureEvent, CaptureInfo, CaptureSource, EncodedFrame, EventHandler,
+    PermissionState, SourceList, SourceOption, TrimMode, AUDIO_BITRATE,
 };
