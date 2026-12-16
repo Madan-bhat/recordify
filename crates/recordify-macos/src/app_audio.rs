@@ -1,13 +1,14 @@
 //! Per-app macOS audio listing and capture.
 //!
-//! - Listing combines `NSWorkspace.runningApplications` with CoreAudio's process-object list
-//!   (`kAudioHardwarePropertyProcessObjectList`, macOS 14.2+) so currently playing apps show an
-//!   active badge.
+//! - Listing combines `NSWorkspace.runningApplications`, visible desktop windows
+//!   (`CGWindowListCopyWindowInfo`), and CoreAudio's process-object list
+//!   (`kAudioHardwarePropertyProcessObjectList`, macOS 14.2+). That covers normal `.app` bundles
+//!   as well as bundleless executables like `java` (Minecraft), Python, or Wine games.
 //! - Capture runs a dedicated lightweight `SCStream` using
 //!   `SCContentFilter(display:includingApplications:exceptingWindows:)` so the main video stream
 //!   continues capturing the full display or chosen window without hiding any apps' windows.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,10 @@ use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_foundation::{CFRetained, CFString};
-use objc2_core_graphics::CGMainDisplayID;
+use objc2_core_graphics::{
+    kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID, CGMainDisplayID,
+    CGWindowListCopyWindowInfo, CGWindowListOption,
+};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSString};
 use objc2_screen_capture_kit::{
@@ -35,7 +39,8 @@ use crate::capture::Shared;
 use crate::error;
 use crate::sources::{is_own, shareable_content};
 
-// CoreAudio AudioObject FFI for detecting which processes are currently outputting audio (macOS 14.2+).
+// CoreAudio AudioObject FFI for detecting processes registered with CoreAudio and which ones
+// are actively outputting audio (macOS 14.2+).
 type AudioObjectID = u32;
 type OSStatus = i32;
 
@@ -53,6 +58,7 @@ const PROP_PROCESS_OBJECT_LIST: u32 = u32::from_be_bytes(*b"prs#");
 const PROP_PROCESS_PID: u32 = u32::from_be_bytes(*b"ppid");
 const PROP_PROCESS_BUNDLE_ID: u32 = u32::from_be_bytes(*b"pbid");
 const PROP_PROCESS_IS_RUNNING_OUTPUT: u32 = u32::from_be_bytes(*b"piro");
+const K_CF_NUMBER_SINT64_TYPE: isize = 4;
 
 #[link(name = "CoreAudio", kind = "framework")]
 extern "C" {
@@ -74,6 +80,21 @@ extern "C" {
     ) -> OSStatus;
 }
 
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFGetTypeID(cf: *const c_void) -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(number: *const c_void, the_type: isize, value_ptr: *mut c_void) -> u8;
+    fn CFStringGetTypeID() -> usize;
+}
+
+extern "C" {
+    fn proc_pidpath(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+}
+
 const NOISE_BUNDLES: &[&str] = &[
     "com.apple.finder",
     "com.apple.dock",
@@ -86,11 +107,57 @@ const NOISE_BUNDLES: &[&str] = &[
     "com.apple.screencaptureui",
 ];
 
-/// Returns `(active_pids, active_bundle_ids_lowercase)` for processes currently outputting audio.
+const DAEMON_EXES: &[&str] = &[
+    "coreaudiod",
+    "audiomxd",
+    "systemsoundserverd",
+    "avconferenced",
+    "callservicesd",
+    "mediaserverd",
+    "bluetoothd",
+    "airplayxpchelper",
+    "controlcenter",
+    "dock",
+    "finder",
+    "windowserver",
+    "loginwindow",
+    "spotlight",
+    "notificationcenter",
+    "screencaptureui",
+    "universalcontrol",
+    "systemuiserver",
+    "siri",
+    "sirittsd",
+    "voicebankingd",
+    "mediaremoted",
+    "replayd",
+];
+
+const GENERIC_RUNTIMES: &[&str] = &[
+    "java",
+    "javaw",
+    "python",
+    "python3",
+    "node",
+    "electron",
+    "wine",
+    "wine64",
+    "wine64-preloader",
+    "wine-preloader",
+];
+
+struct AudioProcessSnapshot {
+    active_pids: HashSet<i32>,
+    active_bundles: HashSet<String>,
+    all_pids: HashSet<i32>,
+}
+
+/// Returns processes registered with CoreAudio and which ones are actively outputting audio.
 /// Gracefully returns empty sets on macOS versions prior to 14.2.
-fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
-    let mut pids = HashSet::new();
-    let mut bundles = HashSet::new();
+fn audio_processes() -> AudioProcessSnapshot {
+    let mut active_pids = HashSet::new();
+    let mut active_bundles = HashSet::new();
+    let mut all_pids = HashSet::new();
 
     let list_addr = AudioObjectPropertyAddress {
         selector: PROP_PROCESS_OBJECT_LIST,
@@ -108,7 +175,7 @@ fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
         )
     };
     if status != 0 || size == 0 {
-        return (pids, bundles);
+        return AudioProcessSnapshot { active_pids, active_bundles, all_pids };
     }
 
     let count = (size as usize) / std::mem::size_of::<AudioObjectID>();
@@ -124,7 +191,7 @@ fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
         )
     };
     if status != 0 {
-        return (pids, bundles);
+        return AudioProcessSnapshot { active_pids, active_bundles, all_pids };
     }
     objects.truncate((size as usize) / std::mem::size_of::<AudioObjectID>());
 
@@ -145,6 +212,23 @@ fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
     };
 
     for obj in objects {
+        let mut pid: i32 = 0;
+        let mut pid_size = std::mem::size_of::<i32>() as u32;
+        if unsafe {
+            AudioObjectGetPropertyData(
+                obj,
+                &pid_addr,
+                0,
+                ptr::null(),
+                &mut pid_size,
+                (&mut pid as *mut i32).cast(),
+            )
+        } == 0
+            && pid > 0
+        {
+            all_pids.insert(pid);
+        }
+
         let mut running: u32 = 0;
         let mut running_size = std::mem::size_of::<u32>() as u32;
         let st = unsafe {
@@ -161,21 +245,8 @@ fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
             continue;
         }
 
-        let mut pid: i32 = 0;
-        let mut pid_size = std::mem::size_of::<i32>() as u32;
-        if unsafe {
-            AudioObjectGetPropertyData(
-                obj,
-                &pid_addr,
-                0,
-                ptr::null(),
-                &mut pid_size,
-                (&mut pid as *mut i32).cast(),
-            )
-        } == 0
-            && pid > 0
-        {
-            pids.insert(pid);
+        if pid > 0 {
+            active_pids.insert(pid);
         }
 
         let mut cf_str: *const CFString = ptr::null();
@@ -195,53 +266,226 @@ fn active_audio_processes() -> (HashSet<i32>, HashSet<String>) {
                 let s = unsafe { CFRetained::from_raw(nn) };
                 let lower = s.to_string().to_ascii_lowercase();
                 if !lower.is_empty() {
-                    bundles.insert(lower);
+                    active_bundles.insert(lower);
                 }
             }
         }
     }
 
-    (pids, bundles)
+    AudioProcessSnapshot { active_pids, active_bundles, all_pids }
 }
 
-/// Lists running macOS apps selectable for per-app audio capture.
+fn exe_name_for_pid(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut buf = [0u8; 4096];
+    let len = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if len <= 0 {
+        return None;
+    }
+    let path = std::str::from_utf8(&buf[..len as usize]).ok()?;
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn cf_dict_i64(dict: *const c_void, key: &CFString) -> Option<i64> {
+    unsafe {
+        let val = CFDictionaryGetValue(dict, key as *const CFString as *const c_void);
+        if val.is_null() || CFGetTypeID(val) != CFNumberGetTypeID() {
+            return None;
+        }
+        let mut out = 0i64;
+        (CFNumberGetValue(val, K_CF_NUMBER_SINT64_TYPE, (&mut out as *mut i64).cast()) != 0)
+            .then_some(out)
+    }
+}
+
+fn cf_dict_string(dict: *const c_void, key: &CFString) -> Option<String> {
+    unsafe {
+        let val = CFDictionaryGetValue(dict, key as *const CFString as *const c_void);
+        if val.is_null() || CFGetTypeID(val) != CFStringGetTypeID() {
+            return None;
+        }
+        let s = &*(val as *const CFString);
+        let text = s.to_string();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+/// Returns `pid -> (owner_name, optional_window_title)` for visible layer-0 desktop windows.
+fn desktop_windows_by_pid() -> HashMap<i32, (Option<String>, Option<String>)> {
+    let mut map: HashMap<i32, (Option<String>, Option<String>)> = HashMap::new();
+    let opts = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let Some(list) = CGWindowListCopyWindowInfo(opts, 0) else {
+        return map;
+    };
+    let array = (&*list as *const objc2_core_foundation::CFArray) as *const c_void;
+    let count = unsafe { CFArrayGetCount(array) };
+    for i in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(array, i) };
+        if dict.is_null() {
+            continue;
+        }
+        let layer = unsafe { cf_dict_i64(dict, kCGWindowLayer) }.unwrap_or(-1);
+        if layer != 0 {
+            continue;
+        }
+        let Some(pid) = (unsafe { cf_dict_i64(dict, kCGWindowOwnerPID) }).and_then(|p| i32::try_from(p).ok()) else {
+            continue;
+        };
+        if pid <= 0 {
+            continue;
+        }
+        let owner = unsafe { cf_dict_string(dict, kCGWindowOwnerName) };
+        let title = unsafe { cf_dict_string(dict, kCGWindowName) };
+        map.entry(pid)
+            .and_modify(|entry| {
+                if entry.0.is_none() {
+                    entry.0 = owner.clone();
+                }
+                if entry.1.is_none() {
+                    entry.1 = title.clone();
+                }
+            })
+            .or_insert((owner, title));
+    }
+    map
+}
+
+fn stable_app_id(bundle: Option<&str>, pid: i32, fallback_name: Option<&str>) -> Option<String> {
+    if let Some(b) = bundle.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(b.to_ascii_lowercase());
+    }
+    if let Some(exe) = exe_name_for_pid(pid) {
+        return Some(format!("exec:{}", exe.to_ascii_lowercase()));
+    }
+    fallback_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|n| format!("name:{}", n.to_ascii_lowercase()))
+}
+
+fn display_name_for(base_name: &str, exe: Option<&str>, window_title: Option<&str>) -> String {
+    let base_lower = base_name.to_ascii_lowercase();
+    let exe_lower = exe.map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    let is_generic = GENERIC_RUNTIMES.contains(&base_lower.as_str())
+        || GENERIC_RUNTIMES.contains(&exe_lower.as_str());
+    if is_generic {
+        if let Some(title) = window_title.map(str::trim).filter(|t| !t.is_empty()) {
+            let short_title: String = title.chars().take(40).collect();
+            let runtime = exe.unwrap_or(base_name);
+            return format!("{short_title} ({runtime})");
+        }
+    }
+    base_name.to_owned()
+}
+
+/// Lists running macOS apps (including bundleless executables like `java` / Minecraft)
+/// selectable for per-app audio capture.
 pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
     let self_pid = std::process::id() as i32;
-    let (active_pids, active_bundles) = active_audio_processes();
+    let audio = audio_processes();
+    let windows = desktop_windows_by_pid();
     let workspace = NSWorkspace::sharedWorkspace();
     let running = workspace.runningApplications();
 
-    // id (lowercase bundle identifier) -> (display_name, active)
+    // id -> (display_name, active)
     let mut apps: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut seen_pids: HashSet<i32> = HashSet::new();
 
+    // 1. Applications known to NSWorkspace (both .app bundles and GUI-attached executables like java).
     for app in running.iter() {
         let pid = app.processIdentifier();
         if pid <= 0 || pid == self_pid {
             continue;
         }
-        let Some(bundle) = app.bundleIdentifier() else { continue };
-        let id = bundle.to_string().to_ascii_lowercase();
-        if id.is_empty() {
-            continue;
-        }
-        let name = app
+        seen_pids.insert(pid);
+
+        let bundle = app
+            .bundleIdentifier()
+            .map(|b| b.to_string())
+            .filter(|s| !s.is_empty());
+        let localized = app
             .localizedName()
             .map(|n| n.to_string())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| id.clone());
+            .filter(|n| !n.is_empty());
+        let exe = exe_name_for_pid(pid);
+        let win_info = windows.get(&pid);
+        let win_title = win_info.and_then(|(_, t)| t.as_deref());
+
+        let Some(id) = stable_app_id(bundle.as_deref(), pid, localized.as_deref()) else {
+            continue;
+        };
 
         let is_regular = app.activationPolicy() == NSApplicationActivationPolicy::Regular;
-        let prefix = format!("{id}.");
-        let is_active = active_pids.contains(&pid)
-            || active_bundles.contains(&id)
-            || active_bundles.iter().any(|b| b.starts_with(&prefix));
+        let has_window = win_info.is_some();
+        let has_audio_client = audio.all_pids.contains(&pid);
+        let is_active = audio.active_pids.contains(&pid)
+            || bundle.as_deref().is_some_and(|b| {
+                let lower = b.to_ascii_lowercase();
+                let prefix = format!("{lower}.");
+                audio.active_bundles.contains(&lower)
+                    || audio.active_bundles.iter().any(|ab| ab.starts_with(&prefix))
+            });
 
-        if !is_active && (!is_regular || NOISE_BUNDLES.contains(&id.as_str())) {
+        let is_noise_bundle = NOISE_BUNDLES.contains(&id.as_str());
+        let is_daemon_exe = exe
+            .as_deref()
+            .is_some_and(|e| DAEMON_EXES.contains(&e.to_ascii_lowercase().as_str()));
+
+        if !is_active && (is_noise_bundle || is_daemon_exe || (!is_regular && !has_window && !has_audio_client)) {
             continue;
         }
 
+        let base_name = localized
+            .or_else(|| win_info.and_then(|(o, _)| o.clone()))
+            .or_else(|| exe.clone())
+            .unwrap_or_else(|| id.clone());
+        let name = display_name_for(&base_name, exe.as_deref(), win_title);
+
         apps.entry(id)
-            .and_modify(|entry| entry.1 |= is_active)
+            .and_modify(|entry| {
+                entry.1 |= is_active;
+                if win_title.is_some() && GENERIC_RUNTIMES.contains(&entry.0.to_ascii_lowercase().as_str()) {
+                    entry.0 = name.clone();
+                }
+            })
+            .or_insert((name, is_active));
+    }
+
+    // 2. Processes with visible windows or CoreAudio sessions not listed in NSWorkspace
+    //    (e.g., direct CLI `java` Minecraft launches or background audio processes).
+    let extra_pids: HashSet<i32> = windows
+        .keys()
+        .chain(audio.all_pids.iter())
+        .copied()
+        .filter(|&pid| pid > 0 && pid != self_pid && !seen_pids.contains(&pid))
+        .collect();
+
+    for pid in extra_pids {
+        let Some(exe) = exe_name_for_pid(pid) else { continue };
+        let exe_lower = exe.to_ascii_lowercase();
+        let is_active = audio.active_pids.contains(&pid);
+        if !is_active && DAEMON_EXES.contains(&exe_lower.as_str()) {
+            continue;
+        }
+        let win_info = windows.get(&pid);
+        let win_owner = win_info.and_then(|(o, _)| o.as_deref());
+        let win_title = win_info.and_then(|(_, t)| t.as_deref());
+        let id = format!("exec:{exe_lower}");
+        let base_name = win_owner.unwrap_or(&exe);
+        let name = display_name_for(base_name, Some(&exe), win_title);
+
+        apps.entry(id)
+            .and_modify(|entry| {
+                entry.1 |= is_active;
+                if win_title.is_some() && GENERIC_RUNTIMES.contains(&entry.0.to_ascii_lowercase().as_str()) {
+                    entry.0 = name.clone();
+                }
+            })
             .or_insert((name, is_active));
     }
 
@@ -258,12 +502,27 @@ pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
 }
 
 fn bundle_matches(bundle_lower: &str, wanted: &HashSet<String>) -> bool {
+    if bundle_lower.is_empty() {
+        return false;
+    }
     if wanted.contains(bundle_lower) {
         return true;
     }
     wanted
         .iter()
         .any(|w| bundle_lower.starts_with(w) && bundle_lower.as_bytes().get(w.len()) == Some(&b'.'))
+}
+
+fn app_matches(bundle_lower: &str, app_name_lower: &str, exe_lower: Option<&str>, wanted: &HashSet<String>) -> bool {
+    if bundle_matches(bundle_lower, wanted) {
+        return true;
+    }
+    if let Some(exe) = exe_lower {
+        if !exe.is_empty() && (wanted.contains(&format!("exec:{exe}")) || wanted.contains(exe)) {
+            return true;
+        }
+    }
+    !app_name_lower.is_empty() && wanted.contains(&format!("name:{app_name_lower}"))
 }
 
 struct AppHandlerIvars {
@@ -458,20 +717,34 @@ fn run_supervisor(shared: Arc<Shared>, stop: Arc<AtomicBool>, wanted: HashSet<St
                 .or_else(|| displays.iter().next());
 
             if let Some(display) = display {
-                let matching: Vec<Retained<SCRunningApplication>> = unsafe { content.applications() }
-                    .iter()
-                    .filter(|a| {
-                        if is_own(a) {
-                            return false;
+                // Collect SCRunningApplications from both `content.applications()` and
+                // `content.windows().owningApplication()` (deduped by PID) so bundleless
+                // executables like `java` are never missed.
+                let mut by_pid: BTreeMap<i32, Retained<SCRunningApplication>> = BTreeMap::new();
+                for app in unsafe { content.applications() }.iter() {
+                    if !is_own(&app) {
+                        by_pid.entry(unsafe { app.processID() }).or_insert(app);
+                    }
+                }
+                for win in unsafe { content.windows() }.iter() {
+                    if let Some(app) = unsafe { win.owningApplication() } {
+                        if !is_own(&app) {
+                            by_pid.entry(unsafe { app.processID() }).or_insert(app);
                         }
-                        let bundle = unsafe { a.bundleIdentifier() }.to_string().to_ascii_lowercase();
-                        !bundle.is_empty() && bundle_matches(&bundle, &wanted)
-                    })
-                    .collect();
+                    }
+                }
 
-                let mut pids: Vec<i32> = matching.iter().map(|a| unsafe { a.processID() }).collect();
-                pids.sort_unstable();
-                pids.dedup();
+                let mut matching: Vec<Retained<SCRunningApplication>> = Vec::new();
+                let mut pids: Vec<i32> = Vec::new();
+                for (pid, app) in by_pid {
+                    let bundle = unsafe { app.bundleIdentifier() }.to_string().to_ascii_lowercase();
+                    let name = unsafe { app.applicationName() }.to_string().to_ascii_lowercase();
+                    let exe = exe_name_for_pid(pid).map(|e| e.to_ascii_lowercase());
+                    if app_matches(&bundle, &name, exe.as_deref(), &wanted) {
+                        pids.push(pid);
+                        matching.push(app);
+                    }
+                }
 
                 if pids.is_empty() {
                     if let Some(old) = active.take() {
@@ -547,6 +820,25 @@ mod tests {
         assert!(bundle_matches("com.google.chrome.helper.renderer", &wanted));
         assert!(!bundle_matches("com.google.chromecanary", &wanted));
         assert!(bundle_matches("com.spotify.client", &wanted));
+    }
+
+    #[test]
+    fn app_matches_bundleless_java_by_exec() {
+        let wanted: HashSet<String> = ["exec:java".into()].into();
+        assert!(app_matches("", "java", Some("java"), &wanted));
+        assert!(!app_matches("", "safari", Some("safari"), &wanted));
+    }
+
+    #[test]
+    fn display_name_uses_window_title_for_generic_runtimes() {
+        assert_eq!(
+            display_name_for("java", Some("java"), Some("Minecraft 1.21.4")),
+            "Minecraft 1.21.4 (java)"
+        );
+        assert_eq!(
+            display_name_for("Discord", Some("Discord"), Some("#general - Discord")),
+            "Discord"
+        );
     }
 
     #[test]

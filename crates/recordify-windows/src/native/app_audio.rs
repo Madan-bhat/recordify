@@ -92,15 +92,17 @@ pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
         }
     }
 
-    // 2. Visible top-level windows (so silent games/apps can be pre-selected).
-    let mut win_pids = Vec::<u32>::new();
+    // 2. Visible top-level windows (so silent games/apps can be pre-selected, and
+    //    generic runtimes like java/javaw show their window title, e.g. Minecraft).
+    let mut win_entries = Vec::<(u32, String)>::new();
     let _ = unsafe {
         EnumWindows(
             Some(collect_window_pids),
-            LPARAM(&mut win_pids as *mut Vec<u32> as isize),
+            LPARAM(&mut win_entries as *mut Vec<(u32, String)> as isize),
         )
     };
-    for pid in win_pids {
+    let mut title_by_id: HashMap<String, String> = HashMap::new();
+    for (pid, title) in win_entries {
         if pid == 0 || pid == self_pid {
             continue;
         }
@@ -109,8 +111,20 @@ pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
         if SHELL_NOISE.contains(&id.as_str()) {
             continue;
         }
+        if !title.is_empty() {
+            title_by_id.entry(id.clone()).or_insert(title);
+        }
         let name = friendly_app_name(&id);
         apps.entry(id).or_insert((name, false));
+    }
+
+    for (id, (name, _)) in apps.iter_mut() {
+        if matches!(id.as_str(), "java.exe" | "javaw.exe" | "python.exe" | "pythonw.exe") {
+            if let Some(title) = title_by_id.get(id) {
+                let short: String = title.chars().take(40).collect();
+                *name = format!("{short} ({name})");
+            }
+        }
     }
 
     let mut out: Vec<AudioAppOption> = apps
@@ -122,18 +136,20 @@ pub fn list_audio_apps() -> Result<Vec<AudioAppOption>, CaptureError> {
 }
 
 unsafe extern "system" fn collect_window_pids(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let pids = &mut *(lparam.0 as *mut Vec<u32>);
+    let entries = &mut *(lparam.0 as *mut Vec<(u32, String)>);
     if !IsWindowVisible(hwnd).as_bool() {
         return BOOL(1);
     }
-    let mut title = [0u16; 64];
-    if GetWindowTextW(hwnd, &mut title) == 0 {
+    let mut title = [0u16; 128];
+    let len = GetWindowTextW(hwnd, &mut title);
+    if len <= 0 {
         return BOOL(1);
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid != 0 {
-        pids.push(pid);
+        let text = String::from_utf16_lossy(&title[..len as usize]).trim().to_owned();
+        entries.push((pid, text));
     }
     BOOL(1)
 }
@@ -511,6 +527,8 @@ fn friendly_app_name(exe_lower: &str) -> String {
         ("applemusic", "Apple Music"),
         ("tidal", "TIDAL"),
         ("foobar2000", "foobar2000"),
+        ("java", "Java"),
+        ("javaw", "Java"),
     ];
     for (k, v) in known {
         if stem == k {

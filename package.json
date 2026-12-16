@@ -1,13 +1,14 @@
 {
   "name": "recordify",
   "private": true,
-  "version": "0.2.18",
+  "version": "0.2.20",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "tauri": "tauri",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "release": "bash scripts/release.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

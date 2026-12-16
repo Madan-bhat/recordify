@@ -111,8 +111,8 @@ export function SettingsView({
 
   // Merge running apps with any saved apps that are currently closed so users can remove them.
   const offlineDisplayName = (id: string) => {
-    const cleaned = id.replace(/\.exe$/i, "");
-    if (!cleaned.includes(".")) return cleaned;
+    const cleaned = id.replace(/^(exec|name):/i, "").replace(/\.exe$/i, "");
+    if (!cleaned.includes(".")) return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
     const parts = cleaned.split(".").filter(Boolean);
     const tail = parts[parts.length - 1];
     const generic = new Set(["app", "client", "desktop", "mac", "macos", "helper"]);
